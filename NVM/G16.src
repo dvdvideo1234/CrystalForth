@@ -1,0 +1,464 @@
+;======================================================================
+; G16.src  --  машината Г* (16 еднонибълни команди) за 6502 / W65C02
+;   същото устройство като N65FORTH.src (NVM65), без разширените команди
+;
+;   команди (нибъл):
+;     0 (>   1 +2/  2 DROP  3 NAND  4 (?   5 XOR  6 DUP  7 R>
+;     8 (?-  9 !R+ 10 >R   11 @R+  12 (X  13 XR  14 XA  15 C@R+
+;   (? в слот 0 (без поле) = машинен код: снема върха (в cnt), изпълнява 6502 кода след клетката,
+;      после продължава от адреса за връщане (rpop) - така са направени EMIT . HALT
+;
+;   стек с данни: апаратният стек на 6502 ($0100-$01FF), първо hi, после lo (pla => lo)
+;   R стек: нулева страница $80-$FF (кръгов), RSP_X сочи lo на върха
+;   pc: pc_hi:pc_y (pc_lo винаги 0)
+;======================================================================
+nibi    equ  $10
+RSP_X   equ  $11
+pc_lo   equ  $12
+pc_hi   equ  $13
+pc_y    equ  $14
+tmp     equ  $15
+tmph    equ  $16
+cl_lo   equ  $18
+cl_hi   equ  $19
+ar_lo   equ  $1A    ; регистър A
+ar_hi   equ  $1B
+cnt_lo  equ  $1C
+cnt_hi  equ  $1D
+
+        org  $0300
+tblop:
+        dw    n_jmp              ;  0  (>
+        dw    n_p2div            ;  1  +2/
+        dw    n_drop             ;  2  DROP
+        dw    n_nand             ;  3  NAND
+        dw    n_if               ;  4  (?
+        dw    n_xor              ;  5  XOR
+        dw    n_dup              ;  6  DUP
+        dw    n_pop              ;  7  R>
+        dw    n_ifm              ;  8  (?-
+        dw    n_rstp             ;  9  !R+
+        dw    n_push             ; 10  >R
+        dw    n_rldp             ; 11  @R+
+        dw    n_ret              ; 12  (X
+        dw    n_xr               ; 13  XR
+        dw    n_xa               ; 14  XA
+        dw    n_crlp             ; 15  C@R+
+
+;----------------------------------------------------------------------
+; вътрешният цикъл: четна клетка -> CALL, нечетна -> 4 нибъла
+;----------------------------------------------------------------------
+nibs:
+  sty  pc_y
+  dex
+  stx  cl_lo
+  sta  cl_hi
+  ldx  #3
+nibdispatch:
+  stx  nibi
+  txa
+  lsr a
+  tay
+  lda  cl_lo,y
+  bcc  dispatch
+  lsr a
+  lsr a
+  lsr a
+  and   #30
+  jmp   dispatch2
+dispatch:
+  and #15
+  asl a
+dispatch2:
+  sta  jmp_a+1
+jmp_a:
+  db   $6c,0,0
+
+phay:
+  pha
+  tya
+  pha
+nibdone:
+  ldx   nibi
+  dex
+  beq   nib_s0
+  bpl   nibdispatch
+  bmi   next
+nib_s0:
+  lda   cl_lo
+  and   #15
+  beq   next          ; нибъл 0 в слот 0 = край на клетката
+  jmp   nibdispatch
+
+next:
+  ldy  pc_y
+getw:
+  lda  (pc_lo),y
+  tax
+  lsr a
+  iny
+  lda  (pc_lo),y
+  iny
+  bne  next_tst
+  inc  pc_hi
+next_tst:
+  bcs  nibs
+  stx   cl_lo         ; CALL
+  pha
+  jsr   pcpush
+  ldy   cl_lo
+  pla
+  sta  pc_hi
+  jmp  getw
+
+;----------------------------------------------------------------------
+; (X : поле 0 -> изход; иначе кратък литерал  f>0 -> f-1, f<0 -> f
+;----------------------------------------------------------------------
+n_ret:
+  ldx   nibi
+  beq   do_ret
+  cpx   #2
+  bcc   nr_k1
+  beq   nr_k2
+  lda   cl_hi
+  and   #$0f
+  ora   cl_lo
+  bne   nr_lit
+  beq   do_ret
+nr_k2:
+  lda   cl_lo
+  beq   do_ret
+  bne   nr_lit
+nr_k1:
+  lda   cl_lo
+  and   #$0f
+  beq   do_ret
+nr_lit:
+  jsr   rel_ofst      ; X:A = 2f
+  cpx   #128          ; f = (X:A) >> 1 (със знак)
+  tay
+  txa
+  ror   a
+  tax
+  tya
+  ror   a             ; X:A = f
+  cpx   #128
+  bcs   nr_neg        ; f < 0 -> f
+  sec                 ; f > 0 -> f-1
+  sbc   #1
+  bcs   nr_neg
+  dex
+nr_neg:
+  tay
+  txa
+  pha
+  tya
+  pha
+  jmp   next
+do_ret:
+  jsr   rpop
+  sty  pc_y
+  sta  pc_hi
+  jmp   next
+
+;----------------------------------------------------------------------
+; командите
+;----------------------------------------------------------------------
+n_rldp:                   ; @R+
+  ldx   RSP_X
+  jsr   ldd
+  jmp   phay
+
+n_crlp:                   ; C@R+
+  ldx   RSP_X
+  jsr   ldat
+  tay
+  lda   #0
+  jmp   phay
+
+n_push:                   ; >R
+  pla
+  tay
+  pla
+  jsr   rpush
+  jmp   nibdone
+
+n_pop:                    ; R>
+  jsr   rpop
+  jmp   phay
+
+n_dup:
+  tsx
+  inx
+  ldy  $100,x
+  lda  $101,x
+  jmp   phay
+
+n_rstp:                   ; !R+
+  ldx   RSP_X
+  pla
+  jsr   stat
+  pla
+  jsr   stat
+  jmp   nibdone
+
+n_xr:                     ; XR  върхът на данните <-> върхът на R
+  ldx   RSP_X
+  pla
+  tay
+  pla
+  sta   tmp
+  lda   1,x
+  pha
+  lda   0,x
+  pha
+  lda   tmp
+  sta   1,x
+  sty   0,x
+  jmp   nibdone
+
+n_xa:                     ; XA  върхът на R <-> A
+  ldx   RSP_X
+  lda   0,x
+  ldy   ar_lo
+  sta   ar_lo
+  sty   0,x
+  lda   1,x
+  ldy   ar_hi
+  sta   ar_hi
+  sty   1,x
+  jmp   nibdone
+
+n_drop:
+  pla
+  pla
+  jmp   nibdone
+
+n_xor:
+  pla
+  tsx
+  inx
+  inx
+  eor   $0100,x
+  sta   $0100,x
+  pla
+  eor   $0101,x
+  sta   $0101,x
+  jmp   nibdone
+
+n_nand:
+  pla
+  tsx
+  inx
+  inx
+  and  $100,x
+  eor  #$ff
+  sta  $100,x
+  pla
+  and  $101,x
+  eor  #$ff
+  sta  $101,x
+  jmp   nibdone
+
+n_p2div:                  ; +2/
+  pla
+  tsx
+  inx
+  inx
+  clc
+  adc  $100,x
+  sta  $100,x
+  tay
+  pla
+  adc  $101,x
+  sta  $101,x
+  ror  a
+  pha
+  tya
+  ror  a
+  pha
+  jmp   nibdone
+
+n_ifm:                    ; (?-  1- на върха на данните; преход при >= 0
+  tsx
+  inx
+  lda   $100,x
+  bne   ifm_lo
+  dec   $101,x
+ifm_lo:
+  dec   $100,x
+  lda   $101,x
+  bpl   n_jmp
+n_skip:
+  jmp   next
+
+n_if:                     ; (?  снема върха; преход при 0;  в слот 0 = машинен код
+  pla
+  sta  cnt_lo
+  pla
+  sta  cnt_hi
+  ldx   nibi
+  beq   n_code
+  ora  cnt_lo
+  bne   n_skip
+
+n_jmp:                    ; (>  поле 0 = край на клетката
+  ldx   nibi
+  beq   n_skip
+  cpx   #2
+  bcc   nj_k1
+  beq   nj_k2
+  lda   cl_hi
+  and   #$0f
+  ora   cl_lo
+  beq   n_skip
+  bne   nj_go
+nj_k2:
+  lda   cl_lo
+  beq   n_skip
+  bne   nj_go
+nj_k1:
+  lda   cl_lo
+  and   #$0f
+  beq   n_skip
+nj_go:
+  jsr   rel_ofst
+  clc
+  adc   pc_y
+  tay
+  txa
+  adc   pc_hi
+  sta   pc_hi
+  jmp  getw
+
+n_code:                   ; машинният код след клетката; новият pc = адреса за връщане
+  lda   pc_y
+  sta   tmp
+  lda   pc_hi
+  sta   tmph
+  jsr   rpop
+  sta   pc_hi
+  sty   pc_y
+  jmp   (tmp)
+
+;----------------------------------------------------------------------
+; услуги на домакина (BIOS на emu6502: JSR $F000 EMIT, $F010 ., $F01E HALT)
+;----------------------------------------------------------------------
+  align
+emit_w:
+  dw    $6625             ; DUP DUP DROP (?  -> 6502 кода
+  pla
+  tay
+  pla
+  jsr   $F000
+  jmp   next
+  align
+dot_w:
+  dw    $6625
+  pla
+  tay
+  pla
+  jsr   $F010
+  jmp   next
+  align
+halt_w:
+  dw    $6625
+  jsr   $F01E
+  jmp   next
+
+;----------------------------------------------------------------------
+; init: стековете, връщане към halt_w, после думата от entry
+;----------------------------------------------------------------------
+init:
+  ldx   #0
+  stx   pc_lo
+  dex
+  txs
+  ldx   #$80
+  stx   RSP_X
+  lda   #>tblop
+  sta   jmp_a+2
+  lda   #>halt_w
+  ldy   #<halt_w
+  jsr   rpush
+  lda   entry+1
+  sta   pc_hi
+  ldy   entry
+  jmp   getw
+entry:  dw  0                   ; адресът на думата за пускане (пише го домакинът)
+
+;----------------------------------------------------------------------
+rpop:
+    ldx     RSP_X
+    lda     1,x
+    ldy     0,x
+    inx
+    inx
+    bmi     RPH2
+    ldx     #128
+RPH2:
+    stx     RSP_X
+    rts
+pcpush:
+    lda  pc_hi
+rpush:
+    ldx     RSP_X
+    dex
+    dex
+    bmi     RPH1
+    ldx     #254
+RPH1:
+    sta     1,x
+    sty     0,x
+    stx     RSP_X
+    rts
+stat:
+    sta  (0,x)
+    jmp  inrz
+ldd:
+    jsr   ldat
+    tay
+ldat:
+    lda  (0,x)
+inrz:
+    inc  0,x
+    bne  inr2
+    inc  1,x
+inr2:
+    rts
+
+rel_ofst:                 ; поле от 4, 8 или 12 бита -> X:A със знак;  вход X = nibi
+  cpx   #2
+  beq   rel_8
+  bcs   rel_12
+  ldx   #$00
+  lda   cl_lo
+  and   #$0f
+  bit   bit3_mask
+  beq   rel_4_pos
+  ora   #$f0
+  dex
+rel_4_pos:
+  rts
+rel_8:
+  ldx   #$00
+  lda   cl_lo
+  bpl   rel_8_pos
+  dex
+rel_8_pos:
+  rts
+rel_12:
+  ldy   cl_lo
+  lda   cl_hi
+  and   #$0f
+  bit   bit3_mask
+  beq   rel_12_pos
+  ora   #$f0
+rel_12_pos:
+  tax
+  tya
+  rts
+bit3_mask:
+  db    8
+  align 2
+forth:
