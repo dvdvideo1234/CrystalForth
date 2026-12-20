@@ -6,6 +6,7 @@
 ;   команди (нибъл):
 ;     0 (>   1 +2/  2 DROP  3 NAND  4 (?   5 XOR  6 DUP  7 R>
 ;     8 (?-  9 !R+ 10 >R   11 @R+  12 (X  13 XR  14 XA  15 C@R+
+;   (X е само изход; литерали само с (LIT + клетка
 ;   (? с поле 0 = машинен код: снема върха (в cnt), изпълнява 6502 кода след клетката,
 ;      после продължава от адреса за връщане (rpop) - така са направени EMIT . HALT
 ;   стек с данни: апаратният стек на 6502 ($0100-$01FF), първо hi, после lo (pla => lo)
@@ -46,30 +47,17 @@ tblop:
         dw    n_crlp             ; 15  C@R+
 
 ;----------------------------------------------------------------------
-; вътрешният цикъл: четна клетка -> CALL, нечетна -> 4 нибъла
+; вътрешният цикъл: четна клетка -> CALL, нечетна -> командата в слот 3
 ;----------------------------------------------------------------------
-nibs:
+nibs:                     ; NVMZ: само слот 3 = най-старшият нибъл (A = старшият байт)
   sty  pc_y
   dex
   stx  cl_lo
   sta  cl_hi
-  ldx  #3
-nibdispatch:
-  stx  nibi
-  txa
-  lsr a
-  tay
-  lda  cl_lo,y
-  bcc  dispatch
-  lsr a
-  lsr a
-  lsr a
-  and   #30
-  jmp   dispatch2
-dispatch:
-  and #15
-  asl a
-dispatch2:
+  lsr  a
+  lsr  a
+  lsr  a
+  and  #30
   sta  jmp_a+1
 jmp_a:
   db   $6c,0,0
@@ -79,7 +67,7 @@ phay:
   tya
   pha
 nibdone:
-  jmp   next          ; NVMZ: само най-старшият нибъл на клетката
+;  jmp   next          ; NVMZ: само най-старшият нибъл на клетката
 
 next:
   ldy  pc_y
@@ -103,49 +91,9 @@ next_tst:
   jmp  getw
 
 ;----------------------------------------------------------------------
-; (X : поле 0 -> изход; иначе кратък литерал  f>0 -> f-1, f<0 -> f
+; (X : изход (в NVMZ няма кратки литерали; полето не се гледа)
 ;----------------------------------------------------------------------
 n_ret:
-  ldx   nibi
-  beq   do_ret
-  cpx   #2
-  bcc   nr_k1
-  beq   nr_k2
-  lda   cl_hi
-  and   #$0f
-  ora   cl_lo
-  bne   nr_lit
-  beq   do_ret
-nr_k2:
-  lda   cl_lo
-  beq   do_ret
-  bne   nr_lit
-nr_k1:
-  lda   cl_lo
-  and   #$0f
-  beq   do_ret
-nr_lit:
-  jsr   rel_ofst      ; X:A = 2f
-  cpx   #128          ; f = (X:A) >> 1 (със знак)
-  tay
-  txa
-  ror   a
-  tax
-  tya
-  ror   a             ; X:A = f
-  cpx   #128
-  bcs   nr_neg        ; f < 0 -> f
-  sec                 ; f > 0 -> f-1
-  sbc   #1
-  bcs   nr_neg
-  dex
-nr_neg:
-  tay
-  txa
-  pha
-  tya
-  pha
-  jmp   next
 do_ret:
   jsr   rpop
   sty  pc_y
@@ -370,6 +318,8 @@ init:
   stx   RSP_X
   lda   #>tblop
   sta   jmp_a+2
+  lda   #3            ; nibi = 3 винаги (за n_jmp / rel_ofst)
+  sta   nibi
   lda   #>halt_w
   ldy   #<halt_w
   jsr   rpush
