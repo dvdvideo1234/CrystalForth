@@ -23,8 +23,8 @@ NAMES=['(>','+2/','DROP','NAND','(?','XOR','DUP','R>','(?-','!R+','>R','@R+','(X
 def sx(v,b): return v-(1<<b) if v&(1<<(b-1)) else v
 class Halt(Exception): pass
 class GStar:
-    def __init__(s,mem=None,natives=None,onenib=False):
-        s.onenib=onenib; s.m=mem if mem is not None else bytearray(65536); s.ds=[]; s.rs=[]; s.A=0; s.pc=0
+    def __init__(s,mem=None,natives=None,onenib=False,shortlit=False):
+        s.onenib=onenib; s.shortlit=shortlit; s.m=mem if mem is not None else bytearray(65536); s.ds=[]; s.rs=[]; s.A=0; s.pc=0
         s.natives=natives or {}; s.cycles=0; s.cells=0; s.nibs=0; s.mems=0; s.steps=0; s.out=[]
     def rb(s,a): s.mems+=1; return s.m[a&M16]
     def rw(s,a): s.mems+=1; return s.m[a&M16]|s.m[(a+1)&M16]<<8
@@ -49,7 +49,7 @@ class GStar:
                 if d.pop()==0: s.branch(k,cl)
                 return
             elif op==5: t=d.pop(); d[-1]^=t
-            elif op==6: d.append(d[-1])
+            elif op==6: d.append(d[-1] if d else 0)   # на празен стек: каквото има под него
             elif op==7: d.append(r.pop())
             elif op==8:
                 d[-1]=(d[-1]-1)&M16
@@ -59,9 +59,13 @@ class GStar:
             elif op==10: r.append(d.pop())
             elif op==11: d.append(s.rw(r[-1])); r[-1]=(r[-1]+2)&M16
             elif op==12:
+                if s.onenib and not s.shortlit: s.pc=r.pop(); return       # NVMZ: (X е само изход
                 f=sx((cl&((1<<(4*k))-1))>>1,4*k-1) if k else 0
                 if f==0: s.pc=r.pop(); return
-                d.append((f-1 if f>0 else f)&M16); return
+                if s.shortlit==2: f=sx(((cl&0xFFF)>>1)^0x400,11)    # бит 10 обърнат
+                elif s.onenib: f=f+1 if f>0 else f+2               # NVMZ+L: -1022..1024
+                else: f=f-1 if f>0 else f
+                d.append(f&M16); return
             elif op==13: t=d.pop(); d.append(r[-1]); r[-1]=t
             elif op==14: r[-1],s.A=s.A,r[-1]
             elif op==15: d.append(s.rb(r[-1])); r[-1]=(r[-1]+1)&M16

@@ -1,4 +1,5 @@
 \ Ядро за Г*: макроси (M:, вмъкват се) и думи (:, CALL)
+\ общи опашки: думите без ; продължават в следващата; TWICE = CALL към продължението (то се изпълнява два пъти)
 : LIT @R+ ;
 M: SWAP >R XR R> ;
 M: OVER >R DUP XR R> ;
@@ -15,19 +16,22 @@ M: 2DROP DROP DROP ;
 M: 2DUP OVER OVER ;
 M: 1+ 1 + ;
 M: NEGATE NOT 1+ ;
-M: - NEGATE + ;
 M: 2* DUP + ;
-M: U2/ 0 +2/ NIP ;
+: U2/ 0 +2/ NIP ;
 M: @ >R @R+ R> DROP ;
 M: ! >R !R+ R> DROP ;
 M: C@ >R C@R+ R> DROP ;
-M: A@ XA R> DUP >R XA ;
+: A@ XA R> DUP >R XA ;
 M: A! >R XA R> DROP ;
+: - NEGATE + ;
+M: TWICE CALL THEN ;
+: U< SWAP
+: U> NOT +2/ NIP
+: 0< $8000 AND
+: 0<> TWICE
 : 0= DUP IF DUP XOR EXIT THEN DUP NAND ;
 M: = XOR 0= ;
-M: <> XOR 0= 0= ;
-: 0< $8000 AND 0= 0= ;
-: U< SWAP NOT +2/ NIP 0< ;
-: < $8000 XOR SWAP $8000 XOR SWAP U< ;
-M: > SWAP < ;
+: <> XOR 0<> ;
+: > SWAP
+: < $8000 XOR SWAP $8000 XOR U> ;
 : C! DUP >R @ $FF00 AND SWAP $FF AND + R> ! ;

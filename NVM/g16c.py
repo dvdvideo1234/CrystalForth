@@ -13,7 +13,7 @@ NAT={'EMIT':0xFFFC,'.':0xFFFA,'HALT':0xFFFE}
 class C:
     def __init__(s,org=0x0200,data=0x6000,nat=None):
         s.nat=nat or NAT; s.m=bytearray(65536); s.here=org; s.dhere=data; s.cur=None; s.slot=3; s.cl=0
-        s.words={}; s.macros={}; s.consts={}; s.ctl=[]; s.last=None; s.mode=None; s.mbody=None
+        s.words={}; s.macros={}; s.pending={}; s.consts={}; s.ctl=[]; s.last=None; s.mode=None; s.mbody=None
     # ---- клетки
     def w(s,a,v): s.m[a]=v&255; s.m[a+1]=(v>>8)&255
     def comma(s,v): s.close(); s.w(s.here,v); s.here+=2
@@ -86,16 +86,27 @@ class C:
             else: s.mbody.append(t)
             return
         if T==':':
-            s.last=next(toks).upper(); s.close()
+            s.last=next(toks).upper(); s.close(); s.interp=False
             if s.here&1: s.here+=1
-            s.words[s.last]=s.here; s.mode=':'; return
+            s.words[s.last]=s.here; s.mode=':'
+            for cell in s.pending.pop(s.last,[]): s.patch(cell,s.here)   # (?:ИМЕ напред
+            return
+        if T==',<': s.close(); s.interp=True; return          # в дефиниция: числата отиват в стека на компилатора
+        if s.interp:
+            if T==',': s.comma(s.cstack.pop()); return        # , = клетка с числото
+            if s.num(t) is not None: s.cstack.append(s.num(t)); return
+            raise Exception('след ,< се очакват числа и ,: '+t)
         if T=='M:': s.last=next(toks).upper(); s.mbody=[]; s.mode='M'; return
         if T==';': s.op(12); s.mode=None; return
         if T=='VARIABLE': s.consts[next(toks).upper()]=s.dhere; s.dhere+=2; return
         if T=='CONSTANT': s.consts[next(toks).upper()]=s.pop_const(); return
         if s.mode is None and s.num(t) is not None: s.cstack.append(s.num(t)); return
         s.word(T,toks)
-    cstack=[]
+    cstack=[]; interp=False
+    def patch(s,cell,target):
+        off=target-(cell+2)
+        if not -2048<=off<2048: raise Exception('далечен преход')
+        cl=(s.m[cell]|s.m[cell+1]<<8)-1; s.w(cell,((cl&0xF000)|(off&0xFFF))+1)
     def pop_const(s): return s.cstack.pop()
     def word(s,T,toks=None):
         if T in OPS:
@@ -114,7 +125,12 @@ class C:
         if T=='IF': s.ctl.append(('if',s.fwd(4))); return
         if T=='ELSE':
             k,a=s.ctl.pop(); b=s.fwd(0); s.resolve(a,s.label()); s.ctl.append(('if',b)); return
-        if T=='THEN': k,a=s.ctl.pop(); s.resolve(a,s.label()); return
+        if T=='THEN':
+            k,a=s.ctl.pop()
+            if k=='call': s.w(a,s.label())          # CALL ... THEN: CALL към мястото на THEN
+            else: s.resolve(a,s.label())
+            return
+        if T=='CALL': s.close(); s.ctl.append(('call',s.here)); s.comma(0); return   # CALL с адрес, попълнен от THEN
         if T=='BEGIN': s.ctl.append(('begin',s.label())); return
         if T=='WHILE': s.ctl.insert(len(s.ctl)-1,('if',s.fwd(4))); return
         if T=='REPEAT':
@@ -163,9 +179,10 @@ class Z(C):
     def lit(s,v): s.call(s.words['(LIT']); s.comma(v&0xFFFF)
     def word(s,T,toks=None):
         if ':' in T[2:] and T.split(':')[0] in ('(?','(?-','(>'):     # (?:ЦЕЛ - полева команда към дума от ядрото
-            o,t=T.split(':',1); s.close(); s.open_(); off=s.words[t]-(s.cur+2)
-            if not -2048<=off<2048: raise Exception('далечен преход '+T)
-            s.cl=(OPS[o]<<12)|(off&0xFFF); s.close(); return
+            o,t=T.split(':',1); s.close(); s.open_(); s.cl=OPS[o]<<12; cell=s.cur; s.close()
+            if t in s.words: s.patch(cell,s.words[t])
+            else: s.pending.setdefault(t,[]).append(cell)        # целта е по-напред
+            return
         A=lambda w: s.call(s.words[w])
         def hole(w): A(w); s.close(); a=s.here; s.comma(0); return a
         def put(a,v): s.w(a,v)
@@ -181,10 +198,24 @@ class Z(C):
         if T=='FOR': a=hole('(FOR'); s.ctl.append(('for',(a,s.here))); return
         if T=='NEXT': k,(a,L)=s.ctl.pop(); put(a,s.here); A('(NEXT'); s.comma(L); return
         return C.word(s,T,toks)
+class ZL(Z):
+    """NVMZ + кратки литерали: (X с поле f<>0 = литерал (f>0 -> f+1, f<0 -> f+2), -1022..1024 в една клетка"""
+    def lit(s,v):
+        v&=0xFFFF; sv=v-65536 if v>=32768 else v; f=sv-1 if sv>=2 else sv-2
+        if -1022<=sv<=1024: s.close(); s.open_(); s.cl=(12<<12)|((f<<1)&0xFFF); s.close()
+        else: Z.lit(s,v)
+class ZL2(Z):
+    """NVMZ + кратки литерали, стойността в полето с обърнат бит 10: (X с поле p<>0 -> sx11(p XOR $400),
+    т.е. -1023..1023 в една клетка (само -1024 не може - то е полето 0 = изход)"""
+    def lit(s,v):
+        v&=0xFFFF; sv=v-65536 if v>=32768 else v
+        if -1023<=sv<=1023:
+            p=(sv&0x7FF)^0x400; s.close(); s.open_(); s.cl=(12<<12)|(p<<1); s.close()
+        else: Z.lit(s,v)
 def build(*texts,**kw):
-    if kw.pop('z',False): c=Z(**kw)
-    else: c=C(**kw)
+    z=kw.pop('z',False)
+    c=ZL2(**kw) if z=='l2' else ZL(**kw) if z=='l' else Z(**kw) if z else C(**kw)
     for t in texts: c.compile(t)
     return c
 def run(c,word,maxsteps=400_000_000):
-    out=[]; g=GStar(bytearray(c.m),natives(out),onenib=isinstance(c,Z)); g.run(c.words[word.upper()],maxsteps); g.text=''.join(out); return g
+    out=[]; g=GStar(bytearray(c.m),natives(out),onenib=isinstance(c,Z),shortlit=2 if isinstance(c,ZL2) else isinstance(c,ZL)); g.run(c.words[word.upper()],maxsteps); g.text=''.join(out); return g
