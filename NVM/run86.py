@@ -18,9 +18,13 @@ def assemble(name):
     if va&1: va+=1
     w=lambda a: vm[a-0x100]|vm[a-0x100+1]<<8
     return vm,[w(va+2*i) for i in range(5)]      # EMIT . HALT forth entry
-VMS={'z':assemble('Z86'),'l':assemble('Z86L'),'l2':assemble('Z86L2')}
+VMS={'z':assemble('Z86'),'l':assemble('Z86L'),'l2':assemble('Z86L2'),'p':assemble('Z86P'),'pa':assemble('Z86PA')}
 def compile86(*texts,**kw):
-    z=kw.pop('z',None); z='l2' if z=='r' else z if z in ('l','l2') else 'z'   # r: на 8086 R стекът и без това е вграден
+    z=kw.pop('z',None)
+    if z in ('p','pa'):                 # NVMZ+P / NVMZ+PA (p16c.py)
+        import p16c; vm,(e,d,h,f,en)=VMS[z]
+        c=p16c.build(*texts,var=z,fv=kw.get('fv',5),org=f,nat={'EMIT':e,'.':d,'HALT':h}); c.vm=z; return c
+    z='l2' if z=='r' else z if z in ('l','l2') else 'z'   # r: на 8086 R стекът и без това е вграден
     vm,(e,d,h,f,en)=VMS[z]
     return build(*texts,org=f,nat={'EMIT':e,'.':d,'HALT':h},z=z if z!='z' else True)
 # ---- тактове на 8086 по инструкция
@@ -34,7 +38,12 @@ def cost(ins):
     m=ins.mnemonic; o=ins.op_str; mem='[' in o
     a=o.split(',')
     if m=='lodsw': return 12
-    if m in ('jz','je','jnz','jne','jns','js'): return None            # 16 при преход, 4 иначе
+    if m in ('jz','je','jnz','jne','jns','js','jge','jl','jb','jae','jc','jnc','jbe','ja','jle','jg','loop','jcxz'): return None   # loop 17/5, jcxz 18/6: приблизително като jcc
+    if m=='lodsb': return 12
+    if m in ('stosb','stosw'): return 11
+    if m=='cmpsb': return 22
+    if m=='cld': return 2
+    if m=='lea': return 2+ea(o)            # 16 при преход, 4 иначе
     if m=='jmp': return 18+ea(o) if mem else (11 if o in ('dx','bx','ax') else 15)
     if m=='test': return 4
     if m=='mov':
@@ -56,7 +65,7 @@ def cost(ins):
 def run(c,word,maxinsn=600_000_000):
     mu=Uc(UC_ARCH_X86,UC_MODE_16); mu.mem_map(0,0x10000)
     from g16c import ZL, ZL2
-    VM,(_,_,_,_,ENTRY)=VMS['l2' if isinstance(c,ZL2) else 'l' if isinstance(c,ZL) else 'z']
+    VM,(_,_,_,_,ENTRY)=VMS[getattr(c,'vm',None) or ('l2' if isinstance(c,ZL2) else 'l' if isinstance(c,ZL) else 'z')]
     mu.mem_write(0,bytes(c.m)); mu.mem_write(0x100,VM)
     e=c.words[word.upper()]; mu.mem_write(ENTRY,bytes([e&255,e>>8]))
     for r in (UC_X86_REG_CS,UC_X86_REG_DS,UC_X86_REG_ES,UC_X86_REG_SS): mu.reg_write(r,0)

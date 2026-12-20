@@ -9,10 +9,14 @@ from g16c import build
 class Halt(Exception): pass
 def load(name):
     o,v,s=asm6502.assemble(open(os.path.join(HERE,name),encoding='cp1251').read()); return o,v,s
-VMS={'g':load('G16.src'),'z':load('Z16.src'),'l':load('Z16L.src'),'l2':load('Z16L2.src'),'r':load('Z16R.src')}
+VMS={'g':load('G16.src'),'z':load('Z16.src'),'l':load('Z16L.src'),'l2':load('Z16L2.src'),'r':load('Z16R.src'),'p':load('Z16P.src'),'pa':load('Z16PA.src')}
 ORG,VM,SYM=VMS['g']
 def compile16(*texts,**kw):
-    z=kw.get('z'); o,v,s=VMS[z if z in ('l','l2','r') else 'z' if z else 'g']
+    z=kw.get('z')
+    if z in ('p','pa'):                # NVMZ+P / NVMZ+PA: 32 команди (p16c.py)
+        import p16c; o,v,s=VMS[z]
+        c=p16c.build(*texts,var=z,fv=kw.get('fv',5),org=s['forth'],nat={'EMIT':s['emit_w'],'.':s['dot_w'],'HALT':s['halt_w']}); c.vm=z; return c
+    o,v,s=VMS[z if z in ('l','l2','r') else 'z' if z else 'g']
     if z=='r': kw['z']='l2'          # образът е като при L2
     c=build(*texts,org=s['forth'],nat={'EMIT':s['emit_w'],'.':s['dot_w'],'HALT':s['halt_w']},**kw)
     c.vm=z if z in ('l','l2','r') else 'z' if z else 'g'; return c

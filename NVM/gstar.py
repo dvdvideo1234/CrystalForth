@@ -62,7 +62,7 @@ class GStar:
                 if s.onenib and not s.shortlit: s.pc=r.pop(); return       # NVMZ: (X е само изход
                 f=sx((cl&((1<<(4*k))-1))>>1,4*k-1) if k else 0
                 if f==0: s.pc=r.pop(); return
-                if s.shortlit==2: f=sx(((cl&0xFFF)>>1)^0x400,11)    # бит 10 обърнат
+                if s.shortlit==2: f=sx(((cl&0xFFF)>>1)^0x400,11)+1  # бит 10 обърнат, +1: -1022..1024
                 elif s.onenib: f=f+1 if f>0 else f+2               # NVMZ+L: -1022..1024
                 else: f=f-1 if f>0 else f
                 d.append(f&M16); return

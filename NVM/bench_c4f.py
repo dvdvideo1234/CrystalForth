@@ -3,7 +3,7 @@ r"""bench_c4f.py - петте теста (Sieve, fib, bubble, Queens, Hanoi) на c4f и на N
    таблица за тактовете на 8086 (capstone + цена на инструкция, jcc 16/4, EA по таблицата на Intel).
 
    py bench_c4f.py          -> c4f: CFTH03.COM + INCLUDE MACRO2.CF, после c4fbench.f, мерено в dosrun (Unicorn)
-   py bench_c4f.py nvmz     -> NVMZ86 (z) и NVMZ86+L2 (l2) със същата таблица (през run86.py)
+   py bench_c4f.py nvmz     -> NVMZ86 (z), NVMZ86+L2 (l2), NVMZ86+P (p) и NVMZ86+PA (pa) със същата таблица (през run86.py)
 
    Папката на c4f: променливата C4F (по подразбиране ..\c4f); образът: C4FCOM (по подразбиране C4F\CF\CFTH03.COM).
    Нужни са unicorn и capstone (pip install unicorn capstone).
@@ -143,9 +143,13 @@ def nvmz():
     run86.cost=lambda i: (lambda c: None if c=='jcc' else c)(cost(i))
     k=open(os.path.join(HERE,'kernelz.f'),encoding='cp1251').read()
     b=open(os.path.join(HERE,'bench16.f'),encoding='cp1251').read()
-    for mode in (True,'l2'):
+    import p16c
+    R=lambda f: open(os.path.join(HERE,f),encoding='cp1251').read()
+    for mode in (True,'l2','p','pa'):
         for t in TESTS:
-            r=run86.run(run86.compile86(k,b,z=mode),t)
+            if mode in ('p','pa'): c=run86.compile86(R({'p':'kernelp.f','pa':'kernelpa.f'}[mode]),b,z=mode)
+            else: c=run86.compile86(k,b,z=mode)
+            r=run86.run(c,t)
             print('%-3s %-7s инструкции %11d  тактове на 8086 (прибл.) %12d' % ('z' if mode is True else mode,t,r.steps,r.cycles))
 
 if __name__=='__main__':
