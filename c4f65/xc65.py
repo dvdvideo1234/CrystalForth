@@ -2,7 +2,8 @@
 # xc65.py - кроскомпилатор за c4f65: k65.f (Forth в стила на c4f) -> образ за c4f65.src
 #   клетките са xt (нечетен = примитив, адресът на кода + 1; четен = нишка), речникът е като в c4f:
 #   вход [xt][брояч][дължина][име], расте надолу от VT0; думите за компилиране са с „`“ в края на името.
-#   Езикът на k65.f:  : ИМЕ ... ;   M: ИМЕ ... ;  (дума ИМЕ` - изпълнява се при компилиране)
+#   Езикът на k65.f:  : ИМЕ ... ;   (: ИМЕ` ... ; - макрос: изпълнява се при компилиране; изрично ИМЕ` в дефиниция го компилира)
+#     m: ИМЕ текст ;  - текстов макрос ИМЕ`: текстът се компилира наново при всяко използване
 #     IF ELSE THEN BEGIN UNTIL AGAIN WHILE REPEAT FOR NEXT EXIT RECURSE  ['] ИМЕ  ." текст"  TO ИМЕ
 #     n CONST ИМЕ   VARIABLE ИМЕ   n VALUE ИМЕ   \ ...   ( ... )
 import os, re, sys
@@ -19,7 +20,7 @@ class XC:
         s.org,s.code,s.sym,s.prims=vm or load_vm()
         s.m=bytearray(65536); s.m[s.org:s.org+len(s.code)]=s.code
         s.here=s.sym['forth']; s.t=VT0-5                    # краят на речника: вход с дължина 0
-        s.words=dict(s.prims); s.mode=None; s.ctl=[]; s.stack=[]; s.last=None; s.values={}
+        s.words=dict(s.prims); s.macros={}; s.mode=None; s.ctl=[]; s.stack=[]; s.last=None; s.values={}
         for n,x in s.prims.items(): s.entry(n,x)
     # ---- памет
     def w(s,a,v): s.m[a]=v&255; s.m[a+1]=(v>>8)&255
@@ -41,6 +42,7 @@ class XC:
         except ValueError: return None
     # ---- компилиране
     def compile(s,text):
+        old=(getattr(s,'text',''),getattr(s,'pos',0))            # вложено: тялото на m: макрос
         s.text=text; s.pos=0
         while True:
             t=s.nexttok()
@@ -48,6 +50,20 @@ class XC:
             if t=='\\': s.parse('\n'); continue
             if t=='(': s.parse(')'); continue
             s.token(t)
+        s.text,s.pos=old
+    def textmacro(s):
+        """m: ИМЕ текст ;  -> ИМЕ` с текстово тяло: при всяко използване текстът се компилира наново
+        (затова (IF (X ... се вземат от речника, текущ в този момент); в целта: [(MAC][брой][текст][(X]"""
+        name=s.nexttok()+'`'; toks=[]
+        while True:
+            t=s.nexttok()
+            if t is None or t==';': break
+            toks.append(t)
+        body=' '.join(toks)+' '; s.macros[name]=body
+        if '(MAC' in s.words:
+            s.define(name,s.here); s.call('(MAC'); b=body.encode('cp1251')
+            s.m[s.here]=len(b); s.m[s.here+1:s.here+1+len(b)]=b; s.here+=1+len(b); s.here+=s.here&1
+            s.call('(X')
     def nexttok(s):
         m=re.compile(r'\S+').search(s.text,s.pos)
         if not m: return None
@@ -58,8 +74,10 @@ class XC:
         s.pos=e+1; return s.text[a:e]
     def token(s,t):
         T=t.upper() if t.upper() in s.words or s.mode else t
-        if t in (':','M:'):
-            name=s.nexttok(); name=name+'`' if t=='M:' else name
+        if s.mode is None and t=='m:': s.textmacro(); return
+        if s.mode and t+'`' in s.macros: s.compile(s.macros[t+'`']); return
+        if t==':':
+            name=s.nexttok()
             s.define(name,s.here); s.last=s.here; s.mode=':'; return
         if s.mode is None:
             v=s.num(t)
@@ -69,7 +87,7 @@ class XC:
             if t=='VALUE':
                 s.call('(SET2'); n=s.nexttok(); s.define(n,s.here); s.call('(CON'); s.values[n]=s.here; s.comma(s.stack.pop()); return
             raise Exception('извън дума: %s'%t)
-        if t==';': s.call('(;'); s.mode=None; return
+        if t==';': s.call('(X'); s.mode=None; return
         v=s.num(t)
         if v is not None: s.call('(#'); s.comma(v); return
         if t=="[']": s.call('(#'); s.comma(s.xt(s.nexttok())); return
@@ -87,7 +105,7 @@ class XC:
         if t=='REPEAT': s.call('(JUMP'); s.comma(s.ctl.pop()); s.w(s.ctl.pop(),s.here); return
         if t=='FOR': s.call('(FOR'); s.ctl.append(s.here); s.comma(0); s.ctl.append(s.here); return
         if t=='NEXT': b=s.ctl.pop(); s.w(s.ctl.pop(),s.here); s.call('(NEXT'); s.comma(b); return
-        if t=='EXIT': s.call('(;'); return
+        if t=='EXIT': s.call('(X'); return
         if t=='RECURSE': s.comma(s.last); return
         s.call(t)
     def image(s,cold):

@@ -60,7 +60,7 @@ def parse_line(l):
     if not l: return lab,None,None
     t=l.split(None,1); return lab,t[0].lower(),(t[1].strip() if len(t)>1 else '')
 def mode(op,arg,sym,pc,final):
-    if arg.lower()=='a' and 'acc' in T.get(op,{}): return 'acc',None
+    if arg.lower() in('a','') and 'acc' in T.get(op,{}): return 'acc',None
     if arg.startswith('#'): return 'imm',ev(arg[1:],sym,pc,final)
     m=re.fullmatch(r'\((.+),\s*x\)',arg,re.I)
     if m: return 'indx',ev(m.group(1),sym,pc,final)
@@ -79,8 +79,13 @@ def assemble(text,extra_syms=None,final_labels=None):
     lines=text.replace('\r\n','\n').split('\n'); sym={k.lower():v for k,v in (extra_syms or {}).items()}
     for final in (False,True):
         pc=0; out=bytearray(); org=None
+        inmac=False
         for ln,l in enumerate(lines,1):
             lab,op,arg=parse_line(l)
+            if inmac:                                   # macro ... endm: pass over (align2 is built in)
+                if op=='endm': inmac=False
+                continue
+            if op=='macro': inmac=True; continue
             if lab and op!='equ': sym[lab.lower()]=pc
             if op is None: continue
             try:
@@ -90,9 +95,9 @@ def assemble(text,extra_syms=None,final_labels=None):
                     if org is None: org=v; pc=v
                     else: out+=bytes(v-pc); pc=v
                     continue
-                if op=='align':
-                    n=ev(arg,sym,pc,final) if arg else 2      # align без аргумент = 2
-                    while pc%n: out.append(0); pc+=1
+                if op in('align','align2'):
+                    n=ev(arg,sym,pc,final) if arg and op=='align' else 2      # align без аргумент = 2
+                    while pc%n: out.append(0xEA); pc+=1     # NOP: the code may fall through
                     continue
                 if op in('db','dw'):
                     for a in re.split(r',',arg):
