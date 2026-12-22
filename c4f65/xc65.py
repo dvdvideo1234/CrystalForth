@@ -13,7 +13,8 @@ VT0=0xEFF0                                     # върхът на речника (под BIOS-а н
 def load_vm(path=os.path.join(HERE,'c4f65.src')):
     src=open(path,encoding='cp1251').read()
     org,code,sym=asm6502.assemble(src)
-    prims={n:sym[l.lower()]+1 for l,n in re.findall(r'^(p_\w+):\s*;\s*=:\s*(\S+)',src,re.M)}
+    prims={n:sym[l.lower()]+(l[0].lower()=='p')          # p_ = машинен код (xt = адрес+1), n_ = нишка (xt = адрес)
+           for l,n in re.findall(r'^([pn]_\w+):\s*;\s*=:\s*(\S+)',src,re.M)}
     return org,code,sym,prims
 class XC:
     def __init__(s,vm=None):
