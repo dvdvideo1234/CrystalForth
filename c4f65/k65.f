@@ -13,19 +13,17 @@
 : < - 0< ;
 : > SWAP < ;
 : 0<> 0= 0= ;
-: I J ;
 : ROT -ROT -ROT ;
 : TUCK DUP -ROT ;
 : 2DUP OVER OVER ;
 : 2DROP DROP DROP;
 : ?DUP DUP IF DUP THEN ;
-: * A! 0 16 FOR +* NEXT RDROP DROP ;
-: U/MOD A! 0 16 FOR -/ NEXT RDROP SWAP ;
+: * A! 0 16 +* DROP ;
+: U/MOD A! 0 16 -/ SWAP ;
 
 \ ---- паметта (както в MEMORY2.CF)
 : ! PUSH POP!;
 : C! PUSH C!R+ RDROP ;
-: CMOVE SWAP OVER + MPUSH DROP ;
 : CTYPE CSTR
 : TYPE FOR CSTR BE NEXT RDROP DROP ;
 
@@ -74,7 +72,8 @@ VARIABLE NACC
 : |H H EX TO H ;
 : |LTIB LTIB EX TO LTIB ;
 : MFIND DUP DUP C@ + 1+ 96 SWAP C! DUP ++ FIND DUP 0= IF OVER -- THEN ;
-: ENTRY TOKEN DUP C@ 1+ T MPUSH 2- 0 OVER ! 2- SWAP OVER ! TO T ;
+: ENTRY TOKEN
+: (ENTRY DUP C@ 1+ T SWAP MPUSH 2- 0 OVER ! 2- SWAP OVER ! TO T ;
 
 \ ---- числата: 123 -45 $1F
 : >DIG DUP 58 < IF 48 - ELSE 55 - THEN ;
@@ -110,22 +109,32 @@ VARIABLE NACC
 : [ 0 TO STATE ;
 : ] -1 TO STATE ;
 
-M: ; ['] (; , 0 TO STATE ;
-M: EXIT ['] (; , ;
-M: IF ['] (IF , H 0 , ;
-M: THEN H SWAP ! ;
-M: ELSE ['] (JUMP , H 0 , SWAP H SWAP ! ;
-M: BEGIN H ;
-M: UNTIL ['] (IF , , ;
-M: AGAIN ['] (JUMP , , ;
-M: WHILE ['] (IF , H 0 , SWAP ;
-M: REPEAT ['] (JUMP , , H SWAP ! ;
-M: FOR ['] (FOR , H 0 , H ;
-M: NEXT SWAP H SWAP ! ['] (NEXT , , ;
-M: RECURSE LASTX , ;
-M: ['] ' LITERAL ;
-M: TO ' 2- , ;
-M: ( 41 PARSE 2DROP ;
-M: \ 0 TO LTIB ;
-M: [ 0 TO STATE ;
-M: ." ['] (." , 34 PARSE DUP C, H SWAP DUP PUSH CMOVE POP ALLOT H 1 AND IF 0 C, THEN ;
+\ ---- текстови макроси:  m: ИМЕ текст ;  -> ИМЕ` = [(MAC][брой][текст][(X]
+\      при компилиране ИМЕ изпълнява ИМЕ`, който компилира текста наново (EVAL върху него)
+: EVALUATE ETIB PUSH LTIB PUSH DUP TO LTIB + TO ETIB EVAL POP TO LTIB POP TO ETIB ;
+: (MAC ("SKIP CSTR EVALUATE ;
+: MTOKEN TOKEN DUP DUP C@ + 1+ 96 SWAP C! DUP ++ ;
+: SEMI? DUP C@ 1 = OVER 1+ C@ 59 = AND ;
+: MBODY BEGIN TOKEN DUP C@ 0= IF DROP EXIT THEN SEMI? IF DROP EXIT THEN
+   CSTR H SWAP DUP PUSH CMOVE POP ALLOT 32 C, AGAIN ;
+: m: H MTOKEN (ENTRY ['] (MAC , H 0 C, MBODY H OVER - 1- SWAP C! H 1 AND IF 0 C, THEN ['] (X , ;
+
+: ;` ['] (X , 0 TO STATE ;
+: EXIT` ['] (X , ;
+: IF` ['] (IF , H 0 , ;
+: THEN` H SWAP ! ;
+: ELSE` ['] (JUMP , H 0 , SWAP H SWAP ! ;
+: BEGIN` H ;
+: UNTIL` ['] (IF , , ;
+: AGAIN` ['] (JUMP , , ;
+: WHILE` ['] (IF , H 0 , SWAP ;
+: REPEAT` ['] (JUMP , , H SWAP ! ;
+: FOR` ['] (FOR , H 0 , H ;
+: NEXT` SWAP H SWAP ! ['] (NEXT , , ;
+: RECURSE` LASTX , ;
+: [']` ' LITERAL ;
+: TO` ' 2- , ;
+: (` 41 PARSE 2DROP ;
+: \` 0 TO LTIB ;
+: [` 0 TO STATE ;
+: ."` ['] (." , 34 PARSE DUP C, H SWAP DUP PUSH CMOVE POP ALLOT H 1 AND IF 0 C, THEN ;
