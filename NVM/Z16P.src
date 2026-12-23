@@ -1,0 +1,1085 @@
+;======================================================================
+; Z16P.src  --  NVMZ+P за 6502 / W65C02: 32 команди (5-битов код), по 1 на клетка, относителни разклонения
+;   основа: Z16R.src (кратки литерали, вградени rpush/rpop)
+;
+;   клетка: четна = CALL; нечетна: битове 15..11 = командата, 10..1 = полето, бит 0 = белег
+;   команди:
+;     0 (>   1 +2/  2 DROP  3 NAND  4 (?   5 XOR  6 DUP  7 R>
+;     8 (?-  9 !R+ 10 >R   11 @R+  12 (X  13 (L  14 A!  15 C@R+
+;    16 (EXT 17 <  18 0=   19 C!  20 C@  21 @   22 !   23 2DUP
+;    24 OVER 25 SWAP 26 LIT 27 +  28 -   29 1+  30 RDROP 31 AND
+;   (> (? (?- : поле = отместване в байтове спрямо следващата клетка (-1024..1022); (?- с поле 0 = 1-
+;   (X: поле 0 = изход, иначе кратък литерал p+1 = 2..1024 (p = поле/2)
+;   (? с поле 0 = машинен код след клетката (EMIT . HALT)
+;   (EXT n: 0 +*  1 -/  2 CMOVE  3 S=  4 (FIND  5..8 -2; -1; 0; 1; (константата и изход)  9 A@  10..13 @A+ !A+ C@A+ C!A+
+;           14 (FRAME  15 (UNFRAME;  16..23 L@0..7  24..31 L!0..7   (func:, вариант 3)
+;           32 2@  33 2!
+;   (L (func:, вариант 5): поле = режим:номер; 0 чете клетка номер i от рамката, 1 я записва, 2 дава адреса й,
+;       3 = рамката (номер 0 = затваряне и изход, иначе отваряне с n = номер & 15 и m = номер >> 4)
+;   рамките: отделен стек 1K ($5800-$5BFF, расте надолу от $5C00), [стар LP][p1..pn][l1..lm], LP сочи p1
+;   стек с данни: апаратният стек на 6502 ($0100-$01FF), първо hi, после lo (pla => lo)
+;   R стек: нулева страница $80-$FF (кръгов), RSP_X сочи lo на върха;  pc: pc_hi:pc_y (pc_lo винаги 0)
+;======================================================================
+RSP_X   equ  $11
+pc_lo   equ  $12
+pc_hi   equ  $13
+pc_y    equ  $14
+tmp     equ  $15
+tmph    equ  $16
+cl_lo   equ  $18
+cl_hi   equ  $19
+ar_lo   equ  $1A    ; регистър A
+ar_hi   equ  $1B
+cnt_lo  equ  $1C
+cnt_hi  equ  $1D
+p1      equ  $1E    ; указатели за разширенията
+p2      equ  $20
+p3      equ  $22
+lp      equ  $24    ; LP: указателят на рамката (func:)
+
+        org  $0300
+tblop:
+        dw    n_jmp              ;  0  (>
+        dw    n_p2div            ;  1  +2/
+        dw    n_drop             ;  2  DROP
+        dw    n_nand             ;  3  NAND
+        dw    n_if               ;  4  (?
+        dw    n_xor              ;  5  XOR
+        dw    n_dup              ;  6  DUP
+        dw    n_pop              ;  7  R>
+        dw    n_ifm              ;  8  (?-
+        dw    n_rstp             ;  9  !R+
+        dw    n_push             ; 10  >R
+        dw    n_rldp             ; 11  @R+
+        dw    n_ret              ; 12  (X
+        dw    n_loc              ; 13  (L
+        dw    n_ast              ; 14  A!
+        dw    n_crlp             ; 15  C@R+
+        dw    n_ext              ; 16  (EXT
+        dw    n_lt               ; 17  <
+        dw    n_0eq              ; 18  0=
+        dw    n_cst              ; 19  C!
+        dw    n_cat              ; 20  C@
+        dw    n_at               ; 21  @
+        dw    n_st               ; 22  !
+        dw    n_2dup             ; 23  2DUP
+        dw    n_over             ; 24  OVER
+        dw    n_swap             ; 25  SWAP
+        dw    n_lit              ; 26  LIT
+        dw    n_plus             ; 27  +
+        dw    n_minus            ; 28  -
+        dw    n_1plus            ; 29  1+
+        dw    n_rdrop            ; 30  RDROP
+        dw    n_and              ; 31  AND
+exttbl:                           ; в същата страница като tblop
+        dw    x_pmul             ;  0  +*
+        dw    x_mdiv             ;  1  -/
+        dw    x_cmove            ;  2  CMOVE
+        dw    x_seq              ;  3  S=
+        dw    x_find             ;  4  (FIND
+        dw    x_m2r              ;  5  -2;
+        dw    x_m1r              ;  6  -1;
+        dw    x_z0r              ;  7  0;
+        dw    x_p1r              ;  8  1;
+        dw    x_aat              ;  9  A@
+        dw    x_atap             ; 10  @A+
+        dw    x_stap             ; 11  !A+
+        dw    x_cap              ; 12  C@A+
+        dw    x_csap             ; 13  C!A+
+        dw    x_frame            ; 14  (FRAME
+        dw    fr_close           ; 15  (UNFRAME;
+        dw    x_lget             ; 16..23  L@0..7
+        dw    x_lget             ; 16..23  L@0..7
+        dw    x_lget             ; 16..23  L@0..7
+        dw    x_lget             ; 16..23  L@0..7
+        dw    x_lget             ; 16..23  L@0..7
+        dw    x_lget             ; 16..23  L@0..7
+        dw    x_lget             ; 16..23  L@0..7
+        dw    x_lget             ; 16..23  L@0..7
+        dw    x_lset             ; 24..31  L!0..7
+        dw    x_lset             ; 24..31  L!0..7
+        dw    x_lset             ; 24..31  L!0..7
+        dw    x_lset             ; 24..31  L!0..7
+        dw    x_lset             ; 24..31  L!0..7
+        dw    x_lset             ; 24..31  L!0..7
+        dw    x_lset             ; 24..31  L!0..7
+        dw    x_lset             ; 24..31  L!0..7
+        dw    x_2at              ; 32  2@
+        dw    x_2st              ; 33  2!
+
+;----------------------------------------------------------------------
+; вътрешният цикъл: четна клетка -> CALL, нечетна -> командата (5 бита)
+;----------------------------------------------------------------------
+nibs:
+  sty  pc_y
+  dex
+  stx  cl_lo
+  sta  cl_hi
+  lsr  a
+  lsr  a
+  and  #62
+  sta  jmp_a+1
+jmp_a:
+  db   $6c,0,0
+
+phay:
+  pha
+  tya
+  pha
+next:
+  ldy  pc_y
+getw:
+  lda  (pc_lo),y
+  tax
+  lsr a
+  iny
+  lda  (pc_lo),y
+  iny
+  bne  next_tst
+  inc  pc_hi
+next_tst:
+  bcs  nibs
+  stx   cl_lo         ; CALL: адресът на целта = A:cl_lo
+  sta   tmp
+  ldx   RSP_X         ; rpush (вграден): pc_hi:Y
+  dex
+  dex
+  bmi   cl_r
+  ldx   #254
+cl_r:
+  lda   pc_hi
+  sta   1,x
+  sty   0,x
+  stx   RSP_X
+  ldy   cl_lo
+  lda   tmp
+  sta  pc_hi
+  jmp  getw
+
+;----------------------------------------------------------------------
+; (X : поле 0 -> изход; иначе кратък литерал p+1 = 2..1024 (p = поле/2)
+;----------------------------------------------------------------------
+n_ret:
+  lda   cl_hi
+  and   #7
+  tax
+  ora   cl_lo
+  beq   do_ret
+  txa
+  lsr   a
+  tax
+  lda   cl_lo
+  ror   a             ; C = 0 (белегът е изчистен с dex в nibs)
+  adc   #1            ; +1
+  tay
+  txa
+  adc   #0
+  pha                 ; hi
+  tya
+  pha                 ; lo
+  jmp   next
+do_ret:                   ; rpop (вграден) -> pc
+  ldx   RSP_X
+  lda   1,x
+  sta   pc_hi
+  ldy   0,x
+  inx
+  inx
+  bmi   dr_r
+  ldx   #128
+dr_r:
+  stx   RSP_X
+  jmp   getw
+
+;----------------------------------------------------------------------
+; разклонения: (> (? (?-
+;----------------------------------------------------------------------
+n_ifm:                    ; (?-  1- на върха на данните; преход при >= 0 (поле 0 = просто 1-)
+  tsx
+  lda   $101,x
+  bne   ifm_lo
+  dec   $102,x
+ifm_lo:
+  dec   $101,x
+  lda   $102,x
+  bpl   nj_br
+n_skip:
+  jmp   next
+
+n_if:                     ; (?  снема върха; преход при 0;  поле 0 = машинен код след клетката
+  pla
+  sta  cnt_lo
+  pla
+  sta  cnt_hi
+  lda   cl_hi
+  and   #7
+  ora   cl_lo
+  beq   n_code
+  lda   cnt_lo
+  ora  cnt_hi
+  bne   n_skip
+
+n_jmp:                    ; (>  поле от 11 бита със знак, спрямо следващата клетка (поле 0 = нищо)
+nj_br:
+  lda   cl_hi
+  and   #7
+  cmp   #4
+  bcc   nj_pos
+  ora   #$f8
+  clc
+nj_pos:
+  tax
+  lda   cl_lo
+  adc   pc_y
+  tay
+  txa
+  adc   pc_hi
+  sta   pc_hi
+  jmp  getw
+
+n_code:                   ; машинният код след клетката; новият pc = адреса за връщане
+  lda   pc_y
+  sta   tmp
+  lda   pc_hi
+  sta   tmph
+  ldx   RSP_X         ; rpop (вграден)
+  lda   1,x
+  sta   pc_hi
+  lda   0,x
+  sta   pc_y
+  inx
+  inx
+  bmi   cd_r
+  ldx   #128
+cd_r:
+  stx   RSP_X
+  jmp   (tmp)
+
+;----------------------------------------------------------------------
+; командите 1..15
+;----------------------------------------------------------------------
+n_rldp:                   ; @R+
+  ldx   RSP_X
+_ldp:
+  jsr   ldd
+  jmp   phay
+
+n_rstp:                   ; !R+
+  ldx   RSP_X
+_stp:
+  pla
+  jsr   stat
+  pla
+  jsr   stat
+  jmp   next
+
+n_crlp:                   ; C@R+
+  ldx   RSP_X
+_clp:
+  jsr   ldat
+  tay
+  lda   #0
+  jmp   phay
+
+n_push:                   ; >R  (rpush вграден)
+  ldx   RSP_X
+  dex
+  dex
+  bmi   ps_r
+  ldx   #254
+ps_r:
+  pla
+  sta   0,x
+  pla
+  sta   1,x
+  stx   RSP_X
+  jmp   next
+
+n_pop:                    ; R>  (rpop вграден)
+  ldx   RSP_X
+  lda   1,x
+  pha
+  lda   0,x
+  pha
+  inx
+  inx
+  bmi   pp_r
+  ldx   #128
+pp_r:
+  stx   RSP_X
+  jmp   next
+
+n_dup:
+  tsx
+  inx
+  ldy  $100,x
+  lda  $101,x
+  jmp   phay
+
+n_ast:                    ; A!
+  pla
+  sta   ar_lo
+  pla
+  sta   ar_hi
+  jmp   next
+
+n_drop:
+  pla
+  pla
+  jmp   next
+
+n_xor:
+  pla
+  tsx
+  inx
+  inx
+  eor   $0100,x
+  sta   $0100,x
+  pla
+  eor   $0101,x
+  sta   $0101,x
+  jmp   next
+
+n_nand:
+  pla
+  tsx
+  inx
+  inx
+  and  $100,x
+  eor  #$ff
+  sta  $100,x
+  pla
+  and  $101,x
+  eor  #$ff
+  sta  $101,x
+  jmp   next
+
+n_p2div:                  ; +2/
+  pla
+  tsx
+  inx
+  inx
+  clc
+  adc  $100,x
+  sta  $100,x
+  tay
+  pla
+  adc  $101,x
+  sta  $101,x
+  ror  a
+  pha
+  tya
+  ror  a
+  pha
+  jmp   next
+
+;----------------------------------------------------------------------
+; командите 17..31
+;----------------------------------------------------------------------
+n_lt:                     ; <  ( a b -- f ) със знак
+  tsx
+  lda   $103,x
+  cmp   $101,x
+  lda   $104,x
+  sbc   $102,x
+  bvc   lt_1
+  eor   #$80
+lt_1:
+  and   #$80
+  beq   lt_2
+  lda   #$ff
+lt_2:
+  sta   $103,x
+  sta   $104,x
+  pla
+  pla
+  jmp   next
+
+n_0eq:                    ; 0=
+  pla
+  tsx
+  ora   $101,x
+  cmp   #1            ; C = не е 0
+  lda   #0
+  sbc   #0            ; 0 -> $FF, иначе 0
+  pha
+  sta   $101,x
+  jmp   next
+
+n_cst:                    ; C!  ( c a -- )
+  pla
+  sta   tmp
+  pla
+  sta   tmph
+  pla
+  ldy   #0
+  sta   (tmp),y
+  pla
+  jmp   next
+
+n_cat:                    ; C@  ( a -- c )
+  pla
+  sta   tmp
+  pla
+  sta   tmph
+  ldx   #0
+  lda   (tmp,x)
+phxa:
+  tay
+phxy:
+  txa
+  jmp   phay
+
+n_at:                     ; @  ( a -- x )
+  pla
+  sta   tmp
+  pla
+  sta   tmph
+  ldy   #1
+  lda   (tmp),y
+  tax
+  dey
+  lda   (tmp),y
+  jmp   phxa
+
+n_st:                     ; !  ( x a -- )
+  pla
+  sta   tmp
+  pla
+  sta   tmph
+  ldy   #0
+  pla
+  sta   (tmp),y
+  iny
+  pla
+  sta   (tmp),y
+  jmp   next
+
+n_2dup:
+  tsx
+  lda   $104,x
+  pha
+  lda   $103,x
+  pha
+  lda   $102,x
+  pha
+  lda   $101,x
+  pha
+  jmp   next
+
+n_over:
+  tsx
+  inx
+  inx
+  inx
+  ldy   $100,x
+  lda   $101,x
+  jmp   phay
+
+n_swap:
+  tsx
+  lda   $101,x
+  ldy   $103,x
+  sta   $103,x
+  tya
+  sta   $101,x
+  lda   $102,x
+  ldy   $104,x
+  sta   $104,x
+  tya
+  sta   $102,x
+  jmp   next
+
+n_lit:                    ; LIT: клетката след командата
+  ldy   pc_y
+  lda   (pc_lo),y
+  tax
+  iny
+  lda   (pc_lo),y
+  iny
+  bne   nlt_1
+  inc   pc_hi
+nlt_1:
+  pha
+  txa
+  pha
+  jmp   getw
+
+n_plus:
+  pla
+  tsx
+  inx
+  inx
+  clc
+  adc   $100,x
+  sta   $100,x
+  pla
+  adc   $101,x
+  sta   $101,x
+  jmp   next
+
+n_minus:                  ; -  ( a b -- a-b )
+  pla
+  sta   tmp
+  pla
+  sta   tmph
+  tsx
+  sec
+  lda   $101,x
+  sbc   tmp
+  sta   $101,x
+  lda   $102,x
+  sbc   tmph
+  sta   $102,x
+  jmp   next
+
+n_1plus:
+  tsx
+  inx
+  inc   $100,x
+  bne   n1p_1
+  inc   $101,x
+n1p_1:
+  jmp   next
+
+n_rdrop:
+  ldx   RSP_X
+  inx
+  inx
+  bmi   rd_r
+  ldx   #128
+rd_r:
+  stx   RSP_X
+  jmp   next
+
+n_and:
+  pla
+  tsx
+  inx
+  inx
+  and   $100,x
+  sta   $100,x
+  pla
+  and   $101,x
+  sta   $101,x
+  jmp   next
+
+;----------------------------------------------------------------------
+; (EXT n: машинните разширения
+;----------------------------------------------------------------------
+n_ext:
+  lda   cl_lo         ; = 2n
+  clc
+  adc   #<exttbl
+  sta   jx_a+1
+jx_a:
+  db    $6c,0,0
+
+x_pmul:                   ; +*  ( n t брой -- n' t' ), множимото в A
+  pla
+  and   #31
+  sta   tmp
+  pla
+  ldy   tmp
+  beq   pm_end
+  tsx                 ; t: $101/$102, n: $103/$104
+pm_lp:
+  lda   $103,x
+  lsr   a
+  bcc   pm_sh
+  clc
+  lda   $101,x
+  adc   ar_lo
+  sta   $101,x
+  lda   $102,x
+  adc   ar_hi
+  sta   $102,x
+pm_sh:
+  ror   $102,x
+  ror   $101,x
+  ror   $104,x
+  ror   $103,x
+  dey
+  bne   pm_lp
+pm_end:
+  jmp   next
+
+x_mdiv:                   ; -/  ( n t брой -- частно остатък ), делителят в A
+  pla
+  and   #31
+  sta   tmp
+  pla
+  ldy   tmp
+  beq   md_end
+  tsx
+md_lp:
+  asl   $103,x
+  rol   $104,x
+  rol   $101,x
+  rol   $102,x
+  bcs   md_sub
+  lda   $101,x
+  cmp   ar_lo
+  lda   $102,x
+  sbc   ar_hi
+  bcc   md_nx
+md_sub:
+  lda   $101,x
+  sec
+  sbc   ar_lo
+  sta   $101,x
+  lda   $102,x
+  sbc   ar_hi
+  sta   $102,x
+  inc   $103,x
+md_nx:
+  dey
+  bne   md_lp
+md_end:
+  jmp   next
+
+x_m2r:                    ; -2;  константата и изход
+  lda   #$ff
+  pha
+  lda   #$fe
+  pha
+  jmp   do_ret
+x_m1r:                    ; -1;
+  lda   #$ff
+  pha
+  pha
+  jmp   do_ret
+x_z0r:                    ; 0;
+  lda   #0
+  pha
+  pha
+  jmp   do_ret
+x_p1r:                    ; 1;
+  lda   #0
+  pha
+  lda   #1
+  pha
+  jmp   do_ret
+x_aat:                    ; A@
+  ldy   ar_lo
+  lda   ar_hi
+  jmp   phay
+
+x_atap:                   ; @A+
+  ldx   #ar_lo
+  jmp   _ldp
+x_stap:                   ; !A+
+  ldx   #ar_lo
+  jmp   _stp
+x_cap:                    ; C@A+
+  ldy   #0
+  lda   (ar_lo),y
+  inc   ar_lo
+  bne   xca_1
+  inc   ar_hi
+xca_1:
+  tay
+  lda   #0
+  jmp   phay
+x_csap:                   ; C!A+
+  pla
+  ldy   #0
+  sta   (ar_lo),y
+  pla
+  inc   ar_lo
+  bne   xcs_1
+  inc   ar_hi
+xcs_1:
+  jmp   next
+
+
+pop3:                     ; n -> cnt, b -> p2, a -> p1  (за CMOVE и S=)
+  pla
+  sta   tmp
+  pla
+  sta   tmph
+  pla
+  sta   cnt_lo
+  pla
+  sta   cnt_hi
+  pla
+  sta   p2
+  pla
+  sta   p2+1
+  pla
+  sta   p1
+  pla
+  sta   p1+1
+  lda   tmph
+  pha
+  lda   tmp
+  pha
+  ldx   cnt_lo
+  inc   cnt_hi        ; брой страници + 1 (за dec / bne)
+  ldy   #0
+  rts
+
+x_cmove:                  ; CMOVE  ( от към n -- )
+  jsr   pop3
+  txa
+  bne   cm_lp
+  dec   cnt_hi
+  beq   cm_end
+cm_lp:
+  lda   (p1),y
+  sta   (p2),y
+  iny
+  bne   cm_1
+  inc   p1+1
+  inc   p2+1
+cm_1:
+  dex
+  bne   cm_lp
+  dec   cnt_hi
+  bne   cm_lp
+cm_end:
+  jmp   next
+
+x_seq:                    ; S=  ( a1 a2 n -- f )
+  jsr   pop3
+  txa
+  bne   sq_lp
+  dec   cnt_hi
+  beq   sq_yes
+sq_lp:
+  lda   (p1),y
+  cmp   (p2),y
+  bne   sq_no
+  iny
+  bne   sq_1
+  inc   p1+1
+  inc   p2+1
+sq_1:
+  dex
+  bne   sq_lp
+  dec   cnt_hi
+  bne   sq_lp
+sq_yes:
+  lda   #$ff
+  pha
+  pha
+  jmp   next
+sq_no:
+  lda   #0
+  pha
+  pha
+  jmp   next
+
+x_find:                   ; (FIND  ( ключ вход -- вход|0 ); вход: [връзка][брой][знаци]
+  pla
+  sta   p2
+  pla
+  sta   p2+1
+  pla
+  sta   p1
+  pla
+  sta   p1+1
+  ldy   #0
+  lda   (p1),y
+  sta   cnt_lo        ; броят байтове за сравнение - 1
+fd_lp:
+  lda   p2
+  ora   p2+1
+  beq   fd_end
+  clc
+  lda   p2
+  adc   #2
+  sta   p3
+  lda   p2+1
+  adc   #0
+  sta   p3+1
+  ldy   cnt_lo
+fd_cmp:
+  lda   (p1),y
+  cmp   (p3),y
+  bne   fd_nx
+  dey
+  bpl   fd_cmp
+fd_end:
+  lda   p2+1
+  pha
+  lda   p2
+  pha
+  jmp   next
+fd_nx:
+  ldy   #0
+  lda   (p2),y
+  tax
+  iny
+  lda   (p2),y
+  sta   p2+1
+  stx   p2
+  jmp   fd_lp
+
+;----------------------------------------------------------------------
+; func: (L и рамките
+;----------------------------------------------------------------------
+n_loc:
+  lda   cl_hi
+  and   #6
+  beq   lc_get
+  cmp   #2
+  beq   lc_set
+  cmp   #4
+  beq   lc_adr
+  lda   cl_hi         ; режим 3: рамката
+  lsr   a
+  lda   cl_lo
+  ror   a             ; A = номерът (8 бита)
+  beq   fr_close
+  tax
+  and   #15
+  sta   cnt_lo        ; n
+  txa
+  lsr   a
+  lsr   a
+  lsr   a
+  lsr   a
+  sta   cnt_hi        ; m
+  jmp   fr_go
+
+lc_get:
+  ldy   cl_lo         ; = 2i
+lget_y:
+  iny
+  lda   (lp),y
+  pha
+  dey
+  lda   (lp),y
+  pha
+  jmp   next
+
+lc_set:
+  ldy   cl_lo
+lset_y:
+  pla
+  sta   (lp),y
+  iny
+  pla
+  sta   (lp),y
+  jmp   next
+
+lc_adr:
+  lda   cl_lo
+  clc
+  adc   lp
+  tay
+  lda   lp+1
+  adc   #0
+  jmp   phay
+
+fr_close:                 ; LP = [LP-2], изход
+  lda   lp
+  sec
+  sbc   #2
+  sta   tmp
+  lda   lp+1
+  sbc   #0
+  sta   tmph
+  ldy   #0
+  lda   (tmp),y
+  sta   lp
+  iny
+  lda   (tmp),y
+  sta   lp+1
+  jmp   do_ret
+
+fr_go:                    ; cnt_lo = n, cnt_hi = m
+  lda   cnt_lo
+  clc
+  adc   cnt_hi
+  asl   a
+  sta   tmp           ; b = 2(n+m)
+  lda   lp
+  sec
+  sbc   tmp
+  tax
+  lda   lp+1
+  sbc   #0
+  tay                 ; Y:X = LP - b
+  txa
+  sec
+  sbc   #4
+  sta   p3
+  tya
+  sbc   #0
+  sta   p3+1          ; основата = LP - b - 4
+  ldy   #0
+  lda   lp
+  sta   (p3),y
+  iny
+  lda   lp+1
+  sta   (p3),y        ; [основата] = стария LP
+  clc
+  lda   p3
+  adc   #2
+  sta   lp
+  lda   p3+1
+  adc   #0
+  sta   lp+1          ; LP = основата + 2
+  lda   cnt_lo
+  asl   a
+  tay
+  lda   #0
+fz_lp:                    ; локалните = 0
+  cpy   tmp
+  bcs   fz_end
+  sta   (lp),y
+  iny
+  bne   fz_lp
+fz_end:
+  ldx   cnt_lo        ; параметрите: последният е на върха
+  beq   fp_end
+  lda   cnt_lo
+  asl   a
+  tay
+fp_lp:
+  dey
+  dey
+  pla
+  sta   (lp),y
+  iny
+  pla
+  sta   (lp),y
+  dey
+  dex
+  bne   fp_lp
+fp_end:
+  jmp   next
+
+x_frame:                  ; (FRAME: n и m в клетката след командата
+  ldy   pc_y
+  lda   (pc_lo),y
+  sta   cnt_lo
+  iny
+  lda   (pc_lo),y
+  sta   cnt_hi
+  iny
+  bne   xf_1
+  inc   pc_hi
+xf_1:
+  sty   pc_y
+  jmp   fr_go
+
+x_lget:                   ; L@0..7: 2i = 2n - 32
+  lda   cl_lo
+  sec
+  sbc   #32
+  tay
+  jmp   lget_y
+
+x_2at:                    ; 2@  ( a -- x1 x2 ): x2 в a, x1 в a+2
+  pla
+  sta   tmp
+  pla
+  sta   tmph
+  ldy   #3            ; hi(x1) lo(x1) hi(x2) lo(x2)
+x2a_1:
+  lda   (tmp),y
+  pha
+  dey
+  bpl   x2a_1
+  jmp   next
+x_2st:                    ; 2!  ( x1 x2 a -- ): x2 -> a, x1 -> a+2
+  pla
+  sta   tmp
+  pla
+  sta   tmph
+  ldy   #0
+x2s_1:
+  pla
+  sta   (tmp),y
+  iny
+  cpy   #4
+  bne   x2s_1
+  jmp   next
+x_lset:                   ; L!0..7: 2i = 2n - 48
+  lda   cl_lo
+  sec
+  sbc   #48
+  tay
+  jmp   lset_y
+
+;----------------------------------------------------------------------
+; услуги на домакина (BIOS на emu6502: JSR $F000 EMIT, $F010 ., $F01E HALT)
+;----------------------------------------------------------------------
+  align
+emit_w:
+  dw    $2001             ; (? с поле 0 -> 6502 кода; стойността е в cnt
+  ldy   cnt_lo
+  lda   cnt_hi
+  jsr   $F000
+  jmp   next
+  align
+dot_w:
+  dw    $2001
+  ldy   cnt_lo
+  lda   cnt_hi
+  jsr   $F010
+  jmp   next
+  align
+halt_w:
+  dw    $3001             ; DUP
+  dw    $2001             ; (? -> 6502 кода
+  jsr   $F01E
+  jmp   next
+
+;----------------------------------------------------------------------
+; init: стековете, връщане към halt_w, после думата от entry
+;----------------------------------------------------------------------
+init:
+  ldx   #0
+  stx   pc_lo
+  dex
+  txs
+  ldx   #$80
+  stx   RSP_X
+  lda   #0            ; LP = $5C00 (func:)
+  sta   lp
+  lda   #$5C
+  sta   lp+1
+  lda   #>tblop
+  sta   jmp_a+2
+  sta   jx_a+2
+  lda   #>halt_w
+  ldy   #<halt_w
+  jsr   rpush
+  lda   entry+1
+  sta   pc_hi
+  ldy   entry
+  jmp   getw
+entry:  dw  0                   ; адресът на думата за пускане (пише го домакинът)
+
+;----------------------------------------------------------------------
+rpush:
+    ldx     RSP_X
+    dex
+    dex
+    bmi     RPH1
+    ldx     #254
+RPH1:
+    sta     1,x
+    sty     0,x
+    stx     RSP_X
+    rts
+stat:
+    sta  (0,x)
+    jmp  inrz
+ldd:
+    jsr   ldat
+    tay
+ldat:
+    lda  (0,x)
+inrz:
+    inc  0,x
+    bne  inr2
+    inc  1,x
+inr2:
+    rts
+  align 2
+forth:
