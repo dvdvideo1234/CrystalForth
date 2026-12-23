@@ -38,6 +38,7 @@ $EFF0 CONST FIRST
 : HERE H HOFS + ;
 : |T CALL EX (V!; THEN ,<
 0 CONST T
+' T VECTOR vT       \ речникът за интерпретиране и за преходите; в яйцето - старият
 0 POINT FOUND
 0 VALUE ETIB
 : |LTIB CALL EX (V!; THEN ,<
@@ -129,10 +130,9 @@ $EFF0 CONST FIRST
 : WFIND T WFND ;
 : NOOP ;
 : MEM>T |T SWAP MPUSH ;
-M: TWICE` CALL THEN ;
 : =H HERE
 : =:  \ ENTRY
-   TOKEN?  DUPC@ 1+ MEM>T  0 TWICE
+   TOKEN?  DUPC@ 1+ MEM>T  0 CALL THEN     \ >T два пъти: 0, xt
 : >T |T 2- DUP PUSH ! POP ;
 
 
@@ -186,16 +186,17 @@ M?: | :SETV (V!;|
 M?: | :SETP (.!;|
 
 M: :MAC (MAC;
+M: TWICE` CALL THEN ;
 M: :." (.";
 
 : EXIT` :X ;
 : :` =H ;
 : : =H 
 : >, TO FOUND \ COMPILING
-  DUP PUSH T 4+ CSTR + I ++ FND POP -- ?SKIP EXIT  T 4+ CSTR + FND 2+ ;
+  DUP PUSH vT 4+ CSTR + I ++ FND POP -- ?SKIP EXIT  T 4+ CSTR + FND 2+ ;
 : ;` EXIT` 
 : ,<` TO FOUND \ INTERPRETTING
-: FIND T FND ;
+: FIND vT FND ;
 
 : STATE ['] FOUND 2+ @ ['] FIND <> ;   \ <> 0 при компилиране
 : ,| >, EX ,<` ;                       \ останалото от думата - в режим на компилиране
@@ -217,9 +218,9 @@ M: :." (.";
 : VECTOR ,| :SETV =H :# , :EXEC :X ;
 : CREATE ,| =H :V1 ;
 : VARIABLE CREATE 0 , ;
-: ' TOKEN? FIND NZ? @ ;
-: AT ' 2- 2- EXEC ;
-: TO ' 2- EXEC ;
+: ' TOKEN? T FND NZ? @ ;
+: AT ' HOFS - 2- 2- EXEC ;
+: TO ' HOFS - 2- EXEC ;
 : TO` ' 2- , ;
 : AT` ' 2- 2- , ;
 
