@@ -2,8 +2,7 @@
 \ компилира се с xc65.py; думите с „`“ в края се изпълняват при компилиране (IF` ;` ...)
 
 \ ---- литерали и аритметика (както в PRIMS2.CF)
-: (## @R+
-: (# @R+ ;
+: (## @R+ @R+ ;
 : - NEG
 : + +2/ DROP;
 : 1+ 1+;
@@ -96,9 +95,9 @@ VARIABLE NACC
 : COLD BEGIN QUERY EVAL OK AGAIN ;
 
 : : H DUP TO LASTX ENTRY -1 TO STATE ;
-: CONST H ENTRY ['] (CON , , ;
+: CONST H ENTRY ['] (@; , , ;
 : VARIABLE H ENTRY ['] (VAR , 0 , ;
-: VALUE ['] (SET2 , H ENTRY ['] (CON , , ;
+: VALUE ['] (V!; , H ENTRY ['] (@; , , ;
 : CREATE H ENTRY ['] (VAR , ;
 : ' TOKEN FIND DROP ;
 : TO ' 2- EXEC ;

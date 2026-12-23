@@ -83,10 +83,10 @@ class XC:
         if s.mode is None:
             v=s.num(t)
             if v is not None: s.stack.append(v); return
-            if t=='CONST': s.define(s.nexttok(),s.here); s.call('(CON'); s.comma(s.stack.pop()); return
+            if t=='CONST': s.define(s.nexttok(),s.here); s.call('(@;'); s.comma(s.stack.pop()); return
             if t=='VARIABLE': s.define(s.nexttok(),s.here); s.call('(VAR'); s.comma(0); return
             if t=='VALUE':
-                s.call('(SET2'); n=s.nexttok(); s.define(n,s.here); s.call('(CON'); s.values[n]=s.here; s.comma(s.stack.pop()); return
+                s.call('(V!;'); n=s.nexttok(); s.define(n,s.here); s.call('(@;'); s.values[n]=s.here; s.comma(s.stack.pop()); return
             raise Exception('извън дума: %s'%t)
         if t==';': s.call('(X'); s.mode=None; return
         v=s.num(t)
