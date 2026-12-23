@@ -4,136 +4,222 @@
 \ ---- литерали и аритметика (както в PRIMS2.CF)
 : (## @R+ @R+ ;
 : - NEG
-: + +2/ DROP;
+: + +2/  DROP;
 : 1+ 1+;
 : AND NAND NOT ;
 : OR NOT SWAP NOT NAND ;
 : = XOR 0= ;
 : < - 0< ;
 : > SWAP < ;
-: 0<> 0= 0= ;
+: 0<>` ;
 : ROT -ROT -ROT ;
 : TUCK DUP -ROT ;
 : 2DUP OVER OVER ;
 : 2DROP DROP DROP;
-: ?DUP DUP IF DUP THEN ;
+: ?DUP DUP IF DUP THEN ; \ .src
 : * A! 0 16 +* DROP ;
 : U/MOD A! 0 16 -/ SWAP ;
 
-\ ---- паметта (както в MEMORY2.CF)
-: ! PUSH POP!;
-: C! PUSH C!R+ RDROP ;
-: CTYPE CSTR
-: TYPE FOR CSTR BE NEXT RDROP DROP ;
-
 \ ---- константите и стойностите на ядрото
-$0200 CONST TIB
-$0290 CONST TBUF
+$0200 CONST TIB   \ [MAX:1][LEN:1][DATA: до 254]; LEN DATA е броен низ
 128 CONST MSB
 $EFF0 CONST FIRST
 0 CONST 0
-0 VALUE H
-0 VALUE T
-0 VALUE STATE
+-1 CONST -1
+254 CONST TIB#
+59 CONST SEMI
+1 CONST 1
+: ODD 1 AND ;
+
+
+: |H CALL EX (V!; THEN ,<
+0 CONST H
+0 VALUE HOFS  \ OFFSET FOR CROSSCOMPILING
+: HERE H HOFS + ;
+: |T CALL EX (V!; THEN ,<
+0 CONST T
+0 POINT FOUND
 0 VALUE ETIB
-0 VALUE LTIB
-0 VALUE LASTX
+: |LTIB CALL EX (V!; THEN ,<
+0 CONST LTIB
+
+\ (V!; THEN и CONST
+
+\ 0 VALUE LASTX
+0 VALUE STATE
 0 VALUE KBD
-10 VALUE NBASE
-0 VALUE NSIGN
-VARIABLE NACC
+: `SETBASE POP @
+: BASE! 2- W>BB DROP 2+ SKIP ,<
+10 QUAN NBASE
+: DEC `SETBASE ,< 10 ,
+: HEX `SETBASE ,< 16 ,
+: BIN `SETBASE ,<  2 ,
+\ 0 VALUE NSIGN
+0 VALUE NACC
+' BE VECTOR EMIT
+' BK VECTOR KEY
+
+
+\ ---- паметта (както в MEMORY2.CF)
+: ! PUSH POP!;
+: C! PUSH C!R+ RDROP;
+
+: , |H
+: !+ PUSH !R+ POP ;
+: C, |H
+: C!+ PUSH C!R+ POP ;
+: ALLOT |H + ;
+: SAVE! ( W ADR -- ) \ ВЪЗВРЪЩА ПРЕДИШНАТА СТОЙНОСТ [ADR]
+ XR I @ PUSH SWAP J !  EXEC POP POP!; ,<
 
 \ ---- вход и изход
-: EMIT BE ;
-: CR 10 BE ;
-: SPACE 32 BE ;
-: (." ("SKIP CTYPE ;
-: (U.) 10 U/MOD DUP IF RECURSE ELSE DROP THEN 48 + BE ;
-: U. (U.) SPACE ;
-: . DUP 0< IF 45 BE NEG THEN U. ;
-: HERE H ;
-: , H ! H 2+ TO H ;
-: C, H C! H 1+ TO H ;
-: ALLOT H + TO H ;
+: CR 10 EMIT ;
+: ;SPC EX
+: SPACE 32 EMIT ;
+: (." ("SKIP 
+: CTYPE CSTR
+: TYPE FOR CSTR EMIT NEXT RDROP DROP ;
+: ID. ;SPC CTYPE ;
+: . ;SPC -IF 45 EMIT NEG THEN SKIP
+: U. ;SPC
+: `U. NBASE U/MOD ?SKIP RECURSE 
+: DIG. DUP 10 U< IF 48 ELSE 55 THEN + EMIT ;
+: H. 16 AT NBASE SAVE! U. ;
+
+\ ---- грешки
+: H2 H 2+ ;
+: ERROR? ("SKIP SWAP IF 
+: ERR H2 CTYPE CTYPE CR ABORT 
+: ;DROP EX THEN DROP; ,<
+
+: ;NZ? EX
+: NZ? 0=
+: Z?  ERROR? ,< 1 C, $3F C, >, ;
 
 \ ---- разбор на входа
-: PARSE ETIB LTIB (PARS TO LTIB ;
-: TOKEN 32 PARSE DUP TBUF C! TBUF 1+ SWAP CMOVE TBUF ;
-: KEYLINE 0 BEGIN BK DUP 10 = OVER 13 = OR 0= WHILE OVER TIB + C! 1+ REPEAT DROP ;
-: ACCEPT 80 (BACC DUP 1+ IF 0 TO KBD EXIT THEN DROP -1 TO KBD KEYLINE ;
-: QUERY ACCEPT DUP TO LTIB TIB + TO ETIB ;
+: UMIN 2DUP U< IF DROP ELSE NIP THEN ;
+: PARSE ETIB |LTIB (PARS ;
+
+: TOKEN? ;NZ?
+: TOKEN 32 AHEAD 
+: WORD? ;NZ? THEN  CALL ( -- ADR LEN )
+: DUPC@ DUP C@  EXIT  THEN 
+: WORD PARSE 250 UMIN H2 
+: S! ( ОТ ДЪЛЖИНА КЪМ -- КЪМ )
+  PUSH I C! I CSTR (CMOVE 96 swap! POP ;
+' DROP VECTOR ECHO  \ ' EMIT TO ECHO включва ехото
+: BS 8 ECHO 32 ECHO 8 ECHO ;
+: KEYLINE ( BUF -- STR )  \ STR = BUF+1 : [LEN][DATA]
+  DUP C@ SWAP 1+ DUP 1+ ROT OVER + PUSH
+  BEGIN BK DUP 10 = OVER 13 = OR 0= WHILE
+    DUP 8 = OVER 127 = OR IF         \ BS или DEL
+      DROP 2DUP 1- U< IF 1- BS THEN
+    ELSE
+      DUP 32 < IF DROP 32 THEN       \ ^A ^D ^X TAB ... -> интервал
+      OVER I U< IF DUP ECHO OVER C! 1+ ELSE DROP THEN
+    THEN
+  REPEAT DROP RDROP
+  OVER - 1- OVER C! ;
+' 0 VECTOR ACCEPT
+: ACPT ( BUF -- STR )  DUP (BACC 1+ IF 0 TO KBD 1+ EXIT THEN
+  -1 TO KBD ['] KEYLINE TO ACCEPT KEYLINE ;
+' ACPT TO ACCEPT
+\ : QUERY ACCEPT DUP TO LTIB TIB + TO ETIB ;
 
 \ ---- речникът
-: FIND T FND DUP IF SWAP @ SWAP THEN ;
 : WFIND T WFND ;
 : NOOP ;
-: |T T EX TO T ;
-: |H H EX TO H ;
-: |LTIB LTIB EX TO LTIB ;
-: MFIND DUP DUP C@ + 1+ 96 SWAP C! DUP ++ FIND DUP 0= IF OVER -- THEN ;
-: ENTRY TOKEN
-: (ENTRY DUP C@ 1+ T SWAP MPUSH 2- 0 OVER ! 2- SWAP OVER ! TO T ;
+: MEM>T |T SWAP MPUSH ;
+M: TWICE` CALL THEN ;
+: =H HERE
+: =:  \ ENTRY
+   TOKEN?  DUPC@ 1+ MEM>T  0 TWICE
+: >T |T 2- DUP PUSH ! POP ;
+: EXIT` ['] (X , ;
+: : =H 
+: >, TO FOUND \ COMPILING
+  DUP PUSH T 4+ CSTR + I ++ FND POP -- ?SKIP EXIT  T 4+ CSTR + FND 2+ ;
+: ;` EXIT` 
+: ,<` TO FOUND \ INTERPRETTING
+: FIND T FND ;
+
 
 \ ---- числата: 123 -45 $1F
+: LITERAL ['] (# , , ;
+: B>ACC 256
+: >ACCUM NACC  * + TO NACC ;
+: |DIGP CALL EX (V!; THEN ,<
+0 CONST DIGP
+: DIG++ 1- : `DG |DIGP 1+;
+: SIGN? DIGP C@ 45 = IF DIG++ EX NEG THEN ;
 : >DIG DUP 58 < IF 48 - ELSE 55 - THEN ;
-: NUMBER DUP CSTR 10 TO NBASE 0 TO NSIGN 0 NACC !
-   OVER C@ 45 = IF -1 TO NSIGN 1- SWAP 1+ SWAP THEN
-   OVER C@ 36 = IF 16 TO NBASE 1- SWAP 1+ SWAP THEN
-   DUP 0= IF 2DROP 0 EXIT THEN
-   FOR CSTR >DIG DUP NBASE U< 0= IF 2DROP RDROP 0 EXIT THEN
-      NACC @ NBASE * + NACC ! NEXT RDROP
-   DROP NACC @ NSIGN IF NEG THEN NIP -1 ;
+: >NUMC CALL LITERAL EXIT THEN 
+: >NUM  TO DIGP DIGP C@  0 TO NACC `DG  SIGN?  (#>R Z?  10 AT NBASE SAVE! ;CONT
+  IF?  \ PROVERKA ZA 0 I ИЗХОД
+        DUP 1 > IF \ АКО БРОЯЧЪТ Е > 1 ТО МОЖЕ ДА СЕ ИЗПЪЛНЯТ 
+    DIGP C@ 35 = IF NACC BASE! 0 TO NACC DIG++ EXIT THEN  \ #
+    DIGP C@ 39 = IF BIN DIG++ DIGP C@  B>ACC DIG++ EXIT THEN \ '
+    DIGP C@ 94 = IF BIN DIG++ DIGP C@ 31 AND B>ACC DIG++ EXIT THEN \ ^
+        THEN
+    DIGP C@ 36 = IF HEX DIG++ EXIT THEN \ HEX
+    DIGP C@ 37 = IF BIN DIG++ EXIT THEN \ BIN   
+    DIGP C@ >DIG DUP NBASE U< IF  NBASE >ACCUM DIG++ EXIT THEN 
+  THEN
+  NACC SWAP 
+ RDROP ;
+
 
 \ ---- компилаторът
-: LITERAL ['] (# , , ;
-: ERR CTYPE 63 BE CR 0 TO STATE ABORT ;
-: EVAL BEGIN TOKEN DUP C@ WHILE
-     STATE IF MFIND IF EXEC ELSE FIND IF , ELSE NUMBER IF LITERAL ELSE ERR THEN THEN THEN
-     ELSE FIND IF EXEC ELSE NUMBER 0= IF ERR THEN THEN THEN
-   REPEAT DROP ;
+: @, @ , ;
+: OPER (WARY >NUM @EXEC >NUMC @, 
+: (MAC POP
+: EVAL" CSTR ( ADR -- )
+: EVAL ( ADR LEN -- ) LTIB PUSH ETIB PUSH  DUP TO LTIB + TO ETIB 
+  BEGIN TOKEN    WHILE FOUND OPER @EXEC 
+  REPEAT  DROP POP TO ETIB POP TO LTIB ;
 : OK KBD IF STATE 0= IF ."  ok" CR THEN THEN ;
-: COLD BEGIN QUERY EVAL OK AGAIN ;
+: COLD ,<`  DEC  \ ИНТЕРПРЕТ
+  TIB# TIB C!
+  BEGIN TIB ACCEPT EVAL" OK AGAIN ;
 
-: : H DUP TO LASTX ENTRY -1 TO STATE ;
-: CONST H ENTRY ['] (@; , , ;
-: VARIABLE H ENTRY ['] (VAR , 0 , ;
-: VALUE ['] (V!; , H ENTRY ['] (@; , , ;
-: CREATE H ENTRY ['] (VAR , ;
-: ' TOKEN FIND DROP ;
+: CONST =H ['] (@; , , ;
+: VARIABLE =H ['] (V1 , 0 , ;
+: VALUE ['] (V!; , =H ['] (@; , , ;
+: CREATE =H ['] (V1 , ;
+: ' TOKEN? FIND NZ? @ ;
+: AT ' 2- 2- EXEC ;
 : TO ' 2- EXEC ;
+: TO` ' 2- , ;
+: AT` ' 2- 2- , ;
+
 : ( 41 PARSE 2DROP ;
 : \ 0 TO LTIB ;
+: \` 0 TO LTIB ;
 : ." 34 PARSE TYPE ;
-: INCLUDE TOKEN (INCL IF ." няма такъв файл" CR THEN ;
-: [ 0 TO STATE ;
-: ] -1 TO STATE ;
+: INCLUDE TOKEN? (INCL IF ." няма такъв файл" CR EXIT THEN ['] ACPT TO ACCEPT ;
 
-\ ---- текстови макроси:  m: ИМЕ текст ;  -> ИМЕ` = [(MAC][брой][текст][(X]
+\ ---- текстови макроси:  m: ИМЕ` текст ;  -> ИМЕ` = [(MAC][брой][текст][(X]
 \      при компилиране ИМЕ изпълнява ИМЕ`, който компилира текста наново (EVAL върху него)
-: EVALUATE ETIB PUSH LTIB PUSH DUP TO LTIB + TO ETIB EVAL POP TO LTIB POP TO ETIB ;
-: (MAC ("SKIP CSTR EVALUATE ;
-: MTOKEN TOKEN DUP DUP C@ + 1+ 96 SWAP C! DUP ++ ;
-: SEMI? DUP C@ 1 = OVER 1+ C@ 59 = AND ;
-: MBODY BEGIN TOKEN DUP C@ 0= IF DROP EXIT THEN SEMI? IF DROP EXIT THEN
-   CSTR H SWAP DUP PUSH CMOVE POP ALLOT 32 C, AGAIN ;
-: m: H MTOKEN (ENTRY ['] (MAC , H 0 C, MBODY H OVER - 1- SWAP C! H 1 AND IF 0 C, THEN ['] (X , ;
-
-: ;` ['] (X , 0 TO STATE ;
-: EXIT` ['] (X , ;
-: IF` ['] (IF , H 0 , ;
-: THEN` H SWAP ! ;
-: ELSE` ['] (JUMP , H 0 , SWAP H SWAP ! ;
-: BEGIN` H ;
+: CHAR TOKEN? 1+ C@ ;
+: ", CSTR + TO H
+: ALIGN HERE ODD IF 0 C, THEN ;
+: M?: CHAR AHEAD 
+: M: SEMI THEN =H WORD?  ['] (MAC , ", ;
+: AHEAD` ['] (JUMP
+: ,, ,
+: CALL`  H 0 , ;
+: IF` ['] (IF ,, ;
+: ELSE` AHEAD` SWAP 
+: THEN` HERE swap! ;
+: BEGIN` HERE ;
 : UNTIL` ['] (IF , , ;
 : AGAIN` ['] (JUMP , , ;
-: WHILE` ['] (IF , H 0 , SWAP ;
-: REPEAT` ['] (JUMP , , H SWAP ! ;
-: FOR` ['] (FOR , H 0 , H ;
-: NEXT` SWAP H SWAP ! ['] (NEXT , , ;
-: RECURSE` LASTX , ;
+: WHILE` ['] (IF ,, SWAP ;
+: REPEAT` ['] (JUMP , , THEN` ;
+: FOR` ['] (FOR ,, HERE ;
+: NEXT` SWAP THEN` ['] (NEXT , , ;
+: RECURSE` T @ , ;
 : [']` ' LITERAL ;
-: TO` ' 2- , ;
 : (` 41 PARSE 2DROP ;
-: \` 0 TO LTIB ;
 : [` 0 TO STATE ;
-: ."` ['] (." , 34 PARSE DUP C, H SWAP DUP PUSH CMOVE POP ALLOT H 1 AND IF 0 C, THEN ;
+: ."` 34 WORD ['] (." , ", ;

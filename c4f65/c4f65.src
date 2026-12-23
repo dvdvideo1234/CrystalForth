@@ -117,6 +117,11 @@ nest:                 ; четен xt -> нишка: R <- ip, ip = w
   jmp   next
 
   align2
+p_2drop:               ; =: 2DROP
+  pla
+  pla
+
+  align2
 p_drop:               ; =: DROP
 pdrop:                ; TOP = снетия NOS
   pla
@@ -165,10 +170,18 @@ pret:                 ; ip = снетия връх на R
   jmp   getw
 
   align2
+p_ifq:                 ; =: (IF?
+  lda   tos+1
+  sta   ch
+  lda   tos
+  bcs   _if
+
+  align2
 p_if:                 ; =: (IF
   tsx
   jsr   dodrop
   txs
+_if:
   ora   ch
   bne   pskip         ; не е 0 -> прескача адреса
 
@@ -181,6 +194,7 @@ pjump:                ; ip = [ip]
   iny
   lda   (ip),y
   sta   ip+1
+_none2:
   jmp   next
 
   align2
@@ -213,6 +227,11 @@ p_next:               ; =: (NEXT     броячът (върхът на R) -1; >= 0 -> скача  de
   bmi   pskip
   jmp   pjump
 
+  align
+p_qdup:                ; =: ?DUP
+  lda   tos+1
+  ora   tos
+  beq   _none2
   align
 p_dup:                ; =: DUP
   ldy   tos
@@ -453,6 +472,13 @@ p_hwb:                ; =: HW>B
   ldy   tos+1
   ldx   #0
   jmp   topstor
+
+  align2
+p_wbb:                ; =: W>BB
+  ldx   #0
+  lda   tos+1
+  stx   tos+1
+  jmp   wpush0a
 
   align2
 p_bnn:                ; =: B>NN
@@ -734,7 +760,7 @@ p_for:                ; =: (FOR   ( n -- ) R: n; скача на NEXT
   jmp   pjump
 
   align2
-p_skipq:              ; =: SKIP?   TOP <> 0 -> нищо;  0 -> DROP и прескача
+p_skipq:              ; =: ?SKIP   TOP <> 0 -> нищо;  0 -> DROP и прескача
   lda   tos
   ora   tos+1
   beq   sq_1
@@ -801,7 +827,7 @@ pop3:                     ; tos -> cnt, b -> t2, a -> t1  (за CMOVE и S=)
   jmp   jmpa
 
   align2
-p_cmove:            ; =: CMOVE  ( от към n -- )
+p_cmove:            ; =: (CMOVE  ( от към n -- )
   jsr   pop3
   txa
   ora   tos
@@ -828,7 +854,7 @@ cm_lp:
   dex
   bne   cm_lp
 cm_end:
-  jmp   pdrop
+  jmp   mp_end
 
   align2
 p_seq:                    ; =: S=  ( a1 a2 n -- n' | 0 )  n' = оставащите байтове от първата разлика
@@ -1033,7 +1059,7 @@ p_cstr:               ; =: CSTR  ( a -- a+1 c )
 ;----------------------------------------------------------------------
 
   align2
-p_rhook:            ; =: RHOOK
+p_rhook:            ; =: (#>R     RHOOK
   jsr   _lit
   jsr   rpush
   jmp   next
@@ -1044,7 +1070,7 @@ p_lit:              ; =: (#     литерал
   jmp   wpushxy
 
   align2
-p_var3:               ; =: (VAR3
+p_var3:               ; =: (V3
   tya
   clc
   adc   #4
@@ -1054,7 +1080,7 @@ p_var3:               ; =: (VAR3
 v3_1:
 
   align2
-p_var:                ; =: (VAR    TOP = IP, излиза
+p_var:                ; =: (V1    TOP = IP, излиза
   lda   tos+1
   pha
   lda   tos
@@ -1322,7 +1348,7 @@ p_incl:               ; =: (INCL   ( брой+име -- 0 | 1 )
   jmp   next
 
   align2
-p_bacc:               ; =: (BACC   ( най-много -- дължина | -1 ): ред от файла в $0200
+p_bacc:               ; =: (BACC   ( буфер -- дължина | -1 )  буфер = [MAX:1][LEN:1][DATA: до 254]
   ldy   tos
   lda   tos+1
   jsr   $F00C

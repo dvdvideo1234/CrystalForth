@@ -4,7 +4,8 @@
 #     $F000 EMIT    : Y = знак                       -> A:Y без промяна
 #     $F004 KEY     :                                -> Y = знак, A <> 0 (има знак)
 #     $F008 INCLUDE : A:Y = адрес на името (0 = затваря всички) -> 0 = отворен, 1 = няма такъв
-#     $F00C BACCEPT : A:Y = максимална дължина       -> дължина на реда в $0200 или $FFFF (край на файла)
+#     $F00C BACCEPT : A:Y = адрес на [MAX:1][LEN:1][DATA: до 254] -> LEN и DATA се попълват; връща LEN или $FFFF (няма повече файлове, LEN = 0)
+#                     по-дълъг ред се дава на части (до последния интервал), остатъкът идва при следващото извикване
 #     $F014 FCREATE : A:Y = адрес на името (0 = затваря файла за запис) -> 0 = отворен
 #     $F018 FWRITE  : A:Y = адрес на блок [адрес:2][дължина:2] -> записаните байтове (добавя към файла)
 #     $F010 BREAD   : A:Y = адрес                    -> целият останал текущ файл (двоичен) на адреса; брой байтове, файлът се затваря
@@ -56,6 +57,15 @@ class Host:
                 ln=bytes(32 if c<32 else c for c in ln)
                 s.mem[0x200:0x200+len(ln)]=ln; s.res=len(ln)
             return
+    def line(s,n):
+        """следващият ред от текущия файл, най-много n знака; None = няма повече файлове"""
+        while s.stack and s.stack[-1] in ([],['']): s.stack.pop()   # свършил файл -> продължава външният (вложен INCLUDE)
+        if not s.stack: return None
+        f=s.stack[-1]; ln=f.pop(0)
+        if len(ln)>n>0:                                    # реже след интервал, за да не раздели дума
+            c=ln.rfind(' ',0,n)+1 or n
+            f.insert(0,ln[c:]); ln=ln[:c]
+        return bytes(32 if c<32 else c for c in ln.encode('latin1'))
     def bios(s,adr,ay):
         if adr==0xF000: s.out.append(ay&255); return ay
         if adr==0xF004:
@@ -64,7 +74,9 @@ class Host:
         if adr==0xF008:
             s.wr(0xF008,ay&255); s.wr(0xF009,ay>>8); return s.status
         if adr==0xF00C:
-            s.wr(0xF00C,ay&255); s.wr(0xF00D,ay>>8); return s.res
+            ln=s.line(min(s.mem[ay],254)); d=ln or b''
+            s.mem[ay+1]=len(d); s.mem[ay+2:ay+2+len(d)]=d
+            return 0xFFFF if ln is None else len(d)
         if adr==0xF010:
             if not s.stack: return 0xFFFF
             b='\n'.join(s.stack.pop()).encode('latin1'); s.mem[ay:ay+len(b)]=b; return len(b)

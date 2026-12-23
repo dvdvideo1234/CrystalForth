@@ -6,6 +6,9 @@
 #     m: ИМЕ текст ;  - текстов макрос ИМЕ`: текстът се компилира наново при всяко използване
 #     IF ELSE THEN BEGIN UNTIL AGAIN WHILE REPEAT FOR NEXT EXIT RECURSE  ['] ИМЕ  ." текст"  TO ИМЕ
 #     n CONST ИМЕ   VARIABLE ИМЕ   n VALUE ИМЕ   \ ...   ( ... )
+#     n QUAN ИМЕ    n POINT ИМЕ    xt VECTOR ИМЕ   ' ИМЕ   TO ИМЕ   AT ИМЕ   n ,   n C,   M: ИМЕ` текст ;
+#     CALL ... THEN (клетка с адрес: вика кода след THEN)   AHEAD   IF? (не маха)   -IF (< 0, не маха)
+#     ,<  спира компилирането без (X    >,  продължава го;   : в дефиниция = преливане в следващата дума
 import os, re, sys
 HERE=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,HERE)
 import asm6502
@@ -55,7 +58,7 @@ class XC:
     def textmacro(s):
         """m: ИМЕ текст ;  -> ИМЕ` с текстово тяло: при всяко използване текстът се компилира наново
         (затова (IF (X ... се вземат от речника, текущ в този момент); в целта: [(MAC][брой][текст][(X]"""
-        name=s.nexttok()+'`'; toks=[]
+        name=s.nexttok(); name+='' if name.endswith('`') else '`'; toks=[]
         while True:
             t=s.nexttok()
             if t is None or t==';': break
@@ -73,9 +76,12 @@ class XC:
         """като PARSE в c4f: суровият текст след единия интервал до знака ch"""
         a=s.pos+1; e=s.text.find(ch,a); e=len(s.text) if e<0 else e
         s.pos=e+1; return s.text[a:e]
+    MAKERS={'CONST':((),'(@;'),'VALUE':(('(V!;',),'(@;'),'QUAN':(('(V3','(V!;'),'(@;'),
+            'POINT':(('(.!;',),'(JUMP'),'VECTOR':(('(V!;',),'(#')}
+    MARKS={'IF':'(IF','IF?':'(IF?','-IF':'(-IF','AHEAD':'(JUMP','CALL':None}      # код + клетка за THEN
     def token(s,t):
         T=t.upper() if t.upper() in s.words or s.mode else t
-        if s.mode is None and t=='m:': s.textmacro(); return
+        if s.mode is None and t in ('m:','M:'): s.textmacro(); return
         if s.mode and t+'`' in s.macros: s.compile(s.macros[t+'`']); return
         if t==':':
             name=s.nexttok()
@@ -83,20 +89,32 @@ class XC:
         if s.mode is None:
             v=s.num(t)
             if v is not None: s.stack.append(v); return
-            if t=='CONST': s.define(s.nexttok(),s.here); s.call('(@;'); s.comma(s.stack.pop()); return
-            if t=='VARIABLE': s.define(s.nexttok(),s.here); s.call('(VAR'); s.comma(0); return
-            if t=='VALUE':
-                s.call('(V!;'); n=s.nexttok(); s.define(n,s.here); s.call('(@;'); s.values[n]=s.here; s.comma(s.stack.pop()); return
+            if t=='VARIABLE': s.define(s.nexttok(),s.here); s.call('(V1'); s.comma(0); return
+            if t in s.MAKERS:                                    # [методи][име:][код][стойност]; TO = xt-2, AT = xt-4
+                pre,code=s.MAKERS[t]
+                for p in pre: s.call(p)
+                n=s.nexttok(); s.define(n,s.here); s.call(code); s.values[n]=s.here; s.comma(s.stack.pop())
+                if t=='VECTOR': s.call('EXEC'); s.call('(X')     # (JUMP не стига: xt може да е примитив (нечетен)
+                return
+            if t=="'": s.stack.append(s.xt(s.nexttok())); return
+            if t=='TO': s.w(s.values[s.nexttok()],s.stack.pop()); return
+            if t==',': s.comma(s.stack.pop()); return
+            if t=='C,': s.m[s.here]=s.stack.pop()&255; s.here+=1; return
+            if t=='>,': s.mode=':'; return
             raise Exception('извън дума: %s'%t)
         if t==';': s.call('(X'); s.mode=None; return
+        if t==',<': s.mode=None; return
         v=s.num(t)
         if v is not None: s.call('(#'); s.comma(v); return
         if t=="[']": s.call('(#'); s.comma(s.xt(s.nexttok())); return
         if t=='TO': s.comma(s.xt(s.nexttok())-2); return
+        if t=='AT': s.comma(s.xt(s.nexttok())-4); return
         if t=='."':
             b=s.parse('"').encode('cp1251'); s.call('(."'); s.m[s.here]=len(b); s.m[s.here+1:s.here+1+len(b)]=b
             s.here+=1+len(b); s.here+=s.here&1; return
-        if t=='IF': s.call('(IF'); s.ctl.append(s.here); s.comma(0); return
+        if t in s.MARKS:
+            if s.MARKS[t]: s.call(s.MARKS[t])
+            s.ctl.append(s.here); s.comma(0); return
         if t=='ELSE': s.call('(JUMP'); a=s.ctl.pop(); s.ctl.append(s.here); s.comma(0); s.w(a,s.here); return
         if t=='THEN': s.w(s.ctl.pop(),s.here); return
         if t=='BEGIN': s.ctl.append(s.here); return
@@ -111,6 +129,7 @@ class XC:
         s.call(t)
     def image(s,cold):
         """паметта за 6502: VM-ът, образът (forth..here) и речникът (t..VT0)"""
+        if s.ctl or s.stack or s.mode: raise Exception('недовършено: ctl=%s стек=%s режим=%s'%(s.ctl,s.stack,s.mode))
         s.w(s.sym['quitv'],s.xt(cold))
         for n,v in (('H',s.here),('T',s.t)):
             if n in s.values: s.w(s.values[n],v)
