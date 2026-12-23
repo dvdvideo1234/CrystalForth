@@ -46,7 +46,6 @@ $EFF0 CONST FIRST
 \ (V!; THEN и CONST
 
 \ 0 VALUE LASTX
-0 VALUE STATE
 0 VALUE KBD
 : `SETBASE POP @
 : BASE! 2- W>BB DROP 2+ SKIP ,<
@@ -135,13 +134,6 @@ M: TWICE` CALL THEN ;
 : =:  \ ENTRY
    TOKEN?  DUPC@ 1+ MEM>T  0 TWICE
 : >T |T 2- DUP PUSH ! POP ;
-: EXIT` ['] (X , ;
-: : =H 
-: >, TO FOUND \ COMPILING
-  DUP PUSH T 4+ CSTR + I ++ FND POP -- ?SKIP EXIT  T 4+ CSTR + FND 2+ ;
-: ;` EXIT` 
-: ,<` TO FOUND \ INTERPRETTING
-: FIND T FND ;
 
 
 \ ---- числата: 123 -45 $1F
@@ -177,15 +169,54 @@ M: TWICE` CALL THEN ;
 : EVAL ( ADR LEN -- ) LTIB PUSH ETIB PUSH  DUP TO LTIB + TO ETIB 
   BEGIN TOKEN    WHILE FOUND OPER @EXEC 
   REPEAT  DROP POP TO ETIB POP TO LTIB ;
+\ ---- преходи и методи: изпълнени, компилират примитива (само в режим на компилиране)
+M: :IF (IF;
+M: :IF? (IF?;
+M: :-IF (-IF;
+M: :JUMP (JUMP;
+M: :FOR (FOR;
+M: :NEXT (NEXT;
+M: :X (X;
+M: :# (#;
+M: :V1 (V1;
+M: :V3 (V3;
+M: :EXEC EXEC;
+M?: | :CON (@;|
+M?: | :SETV (V!;|
+M?: | :SETP (.!;|
+
+M: :MAC (MAC;
+M: :." (.";
+
+: EXIT` :X ;
+: :` =H ;
+: : =H 
+: >, TO FOUND \ COMPILING
+  DUP PUSH T 4+ CSTR + I ++ FND POP -- ?SKIP EXIT  T 4+ CSTR + FND 2+ ;
+: ;` EXIT` 
+: ,<` TO FOUND \ INTERPRETTING
+: FIND T FND ;
+
+: STATE ['] FOUND 2+ @ ['] FIND <> ;   \ <> 0 при компилиране
+: ,| >, EX ,<` ;                       \ останалото от думата - в режим на компилиране
 : OK KBD IF STATE 0= IF ."  ok" CR THEN THEN ;
 : COLD ,<`  DEC  \ ИНТЕРПРЕТ
   TIB# TIB C!
   BEGIN TIB ACCEPT EVAL" OK AGAIN ;
 
-: CONST =H ['] (@; , , ;
-: VARIABLE =H ['] (V1 , 0 , ;
-: VALUE ['] (V!; , =H ['] (@; , , ;
-: CREATE =H ['] (V1 , ;
+: CHAR TOKEN? 1+ C@ ;
+: ", ( ЗНАК -- ) PARSE 250 UMIN H S! CSTR + TO H     \ текстът до ЗНАК -> броен низ в H
+: ALIGN HERE ODD IF 0 C, THEN ;
+: M?: CHAR AHEAD 
+: M: SEMI THEN ,| =H :MAC ", ;                      \ ИМЕ текст ; -> [(MAC][брой][текст]
+: QUAN   ,| :V3
+: VALUE  ,| :SETV
+: CONST  ,| =H :CON , ;
+: POINT  ,| :SETP
+: DEFER  ,| =H :JUMP , ;               \ само за нишки (четен xt)
+: VECTOR ,| :SETV =H :# , :EXEC :X ;
+: CREATE ,| =H :V1 ;
+: VARIABLE CREATE 0 , ;
 : ' TOKEN? FIND NZ? @ ;
 : AT ' 2- 2- EXEC ;
 : TO ' 2- EXEC ;
@@ -198,28 +229,22 @@ M: TWICE` CALL THEN ;
 : ." 34 PARSE TYPE ;
 : INCLUDE TOKEN? (INCL IF ." няма такъв файл" CR EXIT THEN ['] ACPT TO ACCEPT ;
 
-\ ---- текстови макроси:  m: ИМЕ` текст ;  -> ИМЕ` = [(MAC][брой][текст][(X]
-\      при компилиране ИМЕ изпълнява ИМЕ`, който компилира текста наново (EVAL върху него)
-: CHAR TOKEN? 1+ C@ ;
-: ", CSTR + TO H
-: ALIGN HERE ODD IF 0 C, THEN ;
-: M?: CHAR AHEAD 
-: M: SEMI THEN =H WORD?  ['] (MAC , ", ;
-: AHEAD` ['] (JUMP
-: ,, ,
+: AHEAD` :JUMP
 : CALL`  H 0 , ;
-: IF` ['] (IF ,, ;
+: IF` :IF CALL` ;
+: IF?` :IF? CALL` ;
+: -IF` :-IF CALL` ;
 : ELSE` AHEAD` SWAP 
 : THEN` HERE swap! ;
 : BEGIN` HERE ;
-: UNTIL` ['] (IF , , ;
-: AGAIN` ['] (JUMP , , ;
-: WHILE` ['] (IF ,, SWAP ;
-: REPEAT` ['] (JUMP , , THEN` ;
-: FOR` ['] (FOR ,, HERE ;
-: NEXT` SWAP THEN` ['] (NEXT , , ;
+: UNTIL` :IF , ;
+: AGAIN` :JUMP , ;
+: WHILE` :IF CALL` SWAP ;
+: REPEAT` :JUMP , THEN` ;
+: FOR` :FOR CALL` HERE ;
+: NEXT` SWAP THEN` :NEXT , ;
 : RECURSE` T @ , ;
 : [']` ' LITERAL ;
 : (` 41 PARSE 2DROP ;
-: [` 0 TO STATE ;
-: ."` 34 WORD ['] (." , ", ;
+: [` ,<` ;
+: ."` :." 34 ", ;

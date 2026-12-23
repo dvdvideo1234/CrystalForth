@@ -55,19 +55,17 @@ class XC:
             if t=='(': s.parse(')'); continue
             s.token(t)
         s.text,s.pos=old
-    def textmacro(s):
-        """m: ИМЕ текст ;  -> ИМЕ` с текстово тяло: при всяко използване текстът се компилира наново
-        (затова (IF (X ... се вземат от речника, текущ в този момент); в целта: [(MAC][брой][текст][(X]"""
-        name=s.nexttok(); name+='' if name.endswith('`') else '`'; toks=[]
-        while True:
-            t=s.nexttok()
-            if t is None or t==';': break
-            toks.append(t)
-        body=' '.join(toks)+' '; s.macros[name]=body
+    def textmacro(s,t):
+        """M: ИМЕ текст ;   M?: | ИМЕ текст |  (разделителят е избран)  ->  [(MAC][брой][текст]
+        ИМЕ` се разгръща и при кроскомпилиране; без ` (:IF ...) остава само дума в образа"""
+        ch=s.nexttok()[0] if t=='M?:' else ';'
+        name=s.nexttok(); name+='`' if t=='m:' else ''
+        body=s.parse(ch); b=body.encode('cp1251')
+        if len(b)>250: raise Exception('дълъг макрос: '+name)
+        if name.endswith('`'): s.macros[name]=body
         if '(MAC' in s.words:
-            s.define(name,s.here); s.call('(MAC'); b=body.encode('cp1251')
+            s.define(name,s.here); s.call('(MAC')
             s.m[s.here]=len(b); s.m[s.here+1:s.here+1+len(b)]=b; s.here+=1+len(b); s.here+=s.here&1
-            s.call('(X')
     def nexttok(s):
         m=re.compile(r'\S+').search(s.text,s.pos)
         if not m: return None
@@ -81,7 +79,7 @@ class XC:
     MARKS={'IF':'(IF','IF?':'(IF?','-IF':'(-IF','AHEAD':'(JUMP','CALL':None}      # код + клетка за THEN
     def token(s,t):
         T=t.upper() if t.upper() in s.words or s.mode else t
-        if s.mode is None and t in ('m:','M:'): s.textmacro(); return
+        if s.mode is None and t in ('m:','M:','M?:'): s.textmacro(t); return
         if s.mode and t+'`' in s.macros: s.compile(s.macros[t+'`']); return
         if t==':':
             name=s.nexttok()
