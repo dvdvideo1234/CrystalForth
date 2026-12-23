@@ -1,10 +1,11 @@
 # -*- coding: cp1251 -*-
 # egg65.py - яйцето: ядрото компилира само себе си (egg.f + k65.f), проверка на две поколения
 #   кокошка 0 (xc65.py) -> яйце 1 -> кокошка 1 -> яйце 2 -> кокошка 2;  нишките и речникът на 1 и 2 трябва да съвпадат
+#   после същото с асемблер (egga.f: asm65.f + c4f65.f + k65.f): и машинният код се сглобява от старото ядро
 #   излюпване: новият код и речник се вземат от паметта на яйцето и се слагат на местата им; примитивите се копират
 import os, re, sys
 HERE=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,HERE)
-import run65, xc65
+import run65, xc65, src2f
 def rd(f): return open(os.path.join(HERE,f),encoding='latin1').read()
 def equ(name): return int(re.search(r'\$([0-9A-F]+) CONST '+name+r'\b',rd('egg.f')).group(1),16)
 EGGH,EGGT=equ('EGGH'),equ('EGGT')
@@ -14,8 +15,9 @@ def words(m,t):
     while m[t+4]:
         n=bytes(m[t+5:t+5+m[t+4]]).decode('cp1251'); o.setdefault(n,m[t]|m[t+1]<<8); t+=5+m[t+4]
     return o
-def hatch():
+def hatch(asm=False):
     """текущото ядро компилира яйцето -> (образ на новото ядро, край на нишките, речник)"""
+    if asm: return hatcha()
     x=run65.kernel(); vm,base,q=x.org,x.sym['forth'],x.sym['quitv']
     c=run65.run('INCLUDE EGG.F\n',{'EGG.F':rd('egg.f'),'K65.F':rd('k65.f')})
     r=re.search(r'EGG (\d+) (\d+) (\d+)',c.text)
@@ -23,6 +25,18 @@ def hatch():
     t,here,cold=map(int,r.groups()); n=EGGT-t; m=bytearray(65536)
     m[vm:base]=bytes(c.m[vm:base]); m[base:here]=bytes(c.m[EGGH:EGGH+here-base]); m[xc65.VT0-n:xc65.VT0]=bytes(c.m[t:EGGT])
     m[q],m[q+1]=cold&255,cold>>8
+    print('  нишки до $%04X, речник от $%04X, тактове %d'%(here,xc65.VT0-n,c.cycles)); return m,here,xc65.VT0-n
+def hatcha():
+    """яйце с асемблер: машинният код и нишките са едно цяло от $6000; COLD вече е в quitv"""
+    x=run65.kernel(); vm=x.org
+    c=run65.run('INCLUDE EGGA.F\n',{'EGGA.F':rd('egga.f'),'ASM65.F':rd('asm65.f'),'C4F65.F':rd('c4f65.f'),'K65.F':rd('k65.f')})
+    r=re.search(r'EGG (\d+) (\d+)',c.text)
+    if not r: raise Exception('яйцето не се компилира: '+c.text[-300:])
+    t,here=map(int,r.groups()); n=EGGT-t; m=bytearray(65536)
+    m[vm:here]=bytes(c.m[EGGH:EGGH+here-vm]); m[xc65.VT0-n:xc65.VT0]=bytes(c.m[t:EGGT])
+    q=x.sym['quitv']-vm; vmc=bytearray(m[vm:vm+len(x.code)]); vmc[q:q+2]=x.code[q:q+2]
+    print('  машинен код %d байта, спрямо asm6502.py: %s'%(len(x.code),'еднакъв' if bytes(vmc)==bytes(x.code) else 'РАЗЛИЧЕН'))
+    if bytes(vmc)!=bytes(x.code): raise Exception('машинният код е различен')
     print('  нишки до $%04X, речник от $%04X, тактове %d'%(here,xc65.VT0-n,c.cycles)); return m,here,xc65.VT0-n
 def test():
     """тестовете от test65.py върху текущото ядро"""
@@ -32,10 +46,19 @@ def test():
         got=run65.run(src+'\n',ns['FILES']).text.rstrip()
         if got!=exp: bad+=1; print('  T%d ГРЕШКА %r (очаквано %r)'%(i,got,exp))
     print('  тестове %d, грешки: %d'%(len(ns['T']),bad)); return bad
-if __name__=='__main__':
+def pair(asm):
+    """две поколения -> брой грешки"""
     x=run65.kernel(); bad=0; g=[]
     for k in (1,2):
-        print('яйце %d -> кокошка %d'%(k,k)); g.append(hatch()); x.mem=g[-1][0]; bad+=test()
-    (m1,h1,t1),(m2,h2,t2)=g; b=x.sym['forth']
-    same=m1[b:h1]==m2[b:h2] and words(m1,t1)==words(m2,t2); bad+=not same
-    print('поколения 1 и 2:','еднакви' if same else 'РАЗЛИЧНИ'); print('грешки:',bad)
+        print('яйце %d -> кокошка %d'%(k,k)); g.append(hatch(asm)); x.mem=g[-1][0]; bad+=test()
+    (m1,h1,t1),(m2,h2,t2)=g; b=x.org if asm else x.sym['forth']
+    same=m1[b:h1]==m2[b:h2] and words(m1,t1)==words(m2,t2)
+    print('поколения 1 и 2:','еднакви' if same else 'РАЗЛИЧНИ'); return bad+(not same)
+if __name__=='__main__':
+    bad=0; mem0=bytes(run65.kernel().mem)
+    if src2f.conv(open(os.path.join(HERE,'c4f65.src'),encoding='cp1251').read())!=open(os.path.join(HERE,'c4f65.f'),encoding='cp1251').read():
+        bad+=1; print('c4f65.f е остарял: пуснете  py src2f.py')
+    print('--- яйце от нишки (egg.f)'); bad+=pair(False)
+    run65.kernel().mem=bytearray(mem0)
+    print('--- яйце с асемблер (egga.f)'); bad+=pair(True)
+    print('грешки:',bad)
