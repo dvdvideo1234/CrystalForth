@@ -118,7 +118,7 @@ $EFF0 CONST FIRST
       DUP 32 < IF DROP 32 THEN       \ ^A ^D ^X TAB ... -> интервал
       OVER I U< IF DUP ECHO OVER C! 1+ ELSE DROP THEN
     THEN
-  REPEAT DROP RDROP
+  REPEAT DROP RDROP  32 ECHO         \ Enter: ехото е интервал, резултатът е на същия ред
   OVER - 1- OVER C! ;
 ' 0 VECTOR ACCEPT
 : ACPT ( BUF -- STR )  DUP (BACC 1+ IF 0 TO KBD 1+ EXIT THEN

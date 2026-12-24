@@ -1,3 +1,18 @@
 __pycache__/
 /c4f65/*.zip
 /_checkpoints/
+# neo6502 emulator v1.3.0 (neo6502.zip)
+/Neo6502B/*.zip
+/Neo6502B/*.elf
+/Neo6502B/*.uf2
+/Neo6502B/neo
+/Neo6502B/neo.exe
+/Neo6502B/SDL3.dll
+/Neo6502B/basic.bin
+/Neo6502B/neo6502.inc
+/Neo6502B/api-listing.md
+/Neo6502B/crossdev/
+/Neo6502B/examples/
+/Neo6502B/libraries/
+/Neo6502B/storage/
+/Neo6502B/memory.dump
