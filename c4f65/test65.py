@@ -34,8 +34,16 @@ T=[('5 U2/ . -5 U2/ . 7 3 +2/ . . 1 2 3 -ROT . . .','2 32765 5 10 2 1 3  ok'),
    # >DIG: : ; < = > ? @ не са цифри
    ('5: .\n12; .\n3< .\n3= .\n3> .\n3? .\n$1@ .\n16#: .\n9 $1F 16#AF . . .','5:?\n12;?\n3<?\n3=?\n3>?\n3??\n$1@?\n16#:?\n175 31 9  ok'),
    # ехото: Enter се извежда като интервал, резултатът и ok са на същия ред
-   ("' EMIT TO ECHO\n2 3 + .\n: SQ\nDUP *\n;\n7 SQ .",' ok\n2 3 + . 5  ok\n: SQ DUP * ;  ok\n7 SQ . 49  ok')]
-FILES={'T.F':': SQ DUP * ;\n: CUBE DUP SQ * ;\n'}
+   ("' EMIT TO ECHO\n2 3 + .\n: SQ\nDUP *\n;\n7 SQ .",' ok\n2 3 + . 5  ok\n: SQ DUP * ;  ok\n7 SQ . 49  ok'),
+   # локални променливи (local.f)
+   ('INCLUDE LOCAL.F\n( a b | c ) func: T30 a b + TO c c c a * b - return\n2 3 T30 . 7 .',' ok\n ok\n7 7  ok'),
+   ('INCLUDE LOCAL.F\n( n -- sum ) func: T31 n 0= IF 77 EXIT THEN n 1- T31 n + return\n3 T31 . $26 @ H. ( n ) func: D n IF n 1- D 1+ ELSE 0 THEN return 50 D .',' ok\n ok\n83 FC00 50  ok'),
+   ('INCLUDE LOCAL.F\nINCLUDE L16.F\n1 2 3 4 5 6 7 8 T32 42 .',' ok\n ok\n101 1 2 7 8 0 30 777 77 42  ok'),
+   ('INCLUDE LOCAL.F\n( | b ) func: T33 10 LALLOT TO b 65 b C! 66 b 1+ C! b 2 TYPE AT b b - . return\nT33 $26 @ H.\n( a ) func: BIG 700 LALLOT DROP a BIG return\n1 BIG\n$26 @ H.',' ok\n ok\nAB10 FC00  ok\n ok\nls?\nFC00  ok'),
+   ('INCLUDE LOCAL.F\n( A B ) func: T34 LOCALS/ : G A B - ; 0 VALUE Q /LOCALS G TO Q Q . return\n7 3 T34 G',' ok\n ok\n4 G?'),
+   ('INCLUDE LOCAL.F\n( a b c d e f g h | i j k l m n o q r ) func: T35\n5 .',' ok\nr?\n5  ok')]
+L16='( '+' '.join('p%d'%i for i in range(1,9))+'\n| '+' '.join('l%d'%i for i in range(1,9))+' ) func: T32\n p1 100 + TO l8 l8 . p1 . p2 . p7 . p8 . l1 . AT p1 AT l8 - . 777 AT l1 ! l1 . 77 TO p5 p5 . return\n'
+FILES={'LOCAL.F':open(os.path.join(HERE,'local.f'),encoding='latin1').read(),'L16.F':L16,'T.F':': SQ DUP * ;\n: CUBE DUP SQ * ;\n'}
 bad=0
 for i,(src,exp) in enumerate(T,1):
     c=run65.run(src+'\n',FILES); got=c.text.rstrip()

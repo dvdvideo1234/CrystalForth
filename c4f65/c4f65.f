@@ -24,6 +24,10 @@ $10 =L t1
 $12 =L t2
 $14 =L t3
 $16 =L t4
+$24 =L lp                \ рамката на func: adr(old_lp) - 256 ($18-$23 са на BIOS-а на Neo6502)
+$26 =L ls                \ локалният стек: последният зает байт, расте надолу
+$FC =L lstop             \ от $FC00 надолу
+$F6 =L lsbot             \ до $F600
 
 $80 =L ds0               \ празният R стек (rsx)
 
@@ -1249,10 +1253,249 @@ ALIGN2
 L: p_quit  P: QUIT       \ празен R стек, IP = нишката от quitv
   ds0 # LDX,
   rsx STX,
+  0 # LDA,               \ и празен локален стек
+  ls STA,
+  lstop # LDA,
+  ls 1 + STA,
   quitv 1 + LDA,
   ip 1 + STA,
   quitv LDY,
   getw JMP,
+
+
+\ 10 локални променливи (local.f): рамка в локалния стек, отгоре надолу
+\ ret_adr  old_lp  p1 p2 .. pn  l1 l2 .. lm  [LALLOT ...]      lp = adr(old_lp) - 256, k-тото име е на (lp),256-2k
+\ в R на мястото на адреса за връщане остава unpar: всички изходи минават през него
+
+ALIGN2
+L: unpar p_unpar 1 + ,
+L: p_unpar               \ маха рамката: ip = ret_adr, ls = adr(ret_adr) + 2, lp = old_lp
+  lp 1 + INC,
+  2 # LDY,
+  lp )Y LDA,
+  ipy STA,
+  INY,
+  lp )Y LDA,
+  ip 1 + STA,
+  CLC,
+  lp LDA,
+  4 # ADC,
+  ls STA,
+  lp 1 + LDA,
+  0 # ADC,
+  ls 1 + STA,
+  0 # LDY,
+  lp )Y LDA,
+  TAX,
+  INY,
+  lp )Y LDA,
+  lp 1 + STA,
+  lp STX,
+  next JMP,
+
+L: lsmsg
+108 C, 115 C, 63 C, 10 C, 0 C, \ ls?
+L: lsful                 \ препълнен локален стек
+  0 # LDX,
+L: lsf_1
+  lsmsg ,X LDA,
+  lsf_2 BEQ,
+  t1 STX,
+  TAY,
+  0 # LDA,
+  $F000 JSR,
+  t1 LDX,
+  INX,
+  lsf_1 BNE,
+L: lsf_2
+  p_abort JMP,
+
+ALIGN2
+L: p_par  P: (PAR        \ клетка: 256-2p, 256-2(p+l)  ( p1..pn -- ) прави рамката
+  ip )Y LDA,
+  t1 STA,
+  INY,
+  ip )Y LDA,
+  t2 STA,
+  INY,
+  pr_1 BNE,
+  ip 1 + INC,
+L: pr_1
+  ipy STY,
+  ls LDA,                \ t3 = adr(old_lp) = ls - 4   (C = 1 при влизане)
+  4 # SBC,
+  t3 STA,
+  ls 1 + LDA,
+  0 # SBC,
+  t3 1 + STA,
+  CLC,                   \ ls = t3 - 2(p+l)
+  t3 LDA,
+  t2 ADC,
+  TAX,
+  t3 1 + LDA,
+  255 # ADC,
+  lsbot # CMP,
+  lsful BCC,
+  ls STX,
+  ls 1 + STA,
+  0 # LDY,
+  lp LDA,
+  t3 )Y STA,
+  INY,
+  lp 1 + LDA,
+  t3 )Y STA,
+  INY,
+  rsx LDX,               \ ret_adr от R в рамката, на мястото му unpar
+  0 ,X LDA,
+  t3 )Y STA,
+  INY,
+  1 ,X LDA,
+  t3 )Y STA,
+  unpar LO # LDA,
+  0 ,X STA,
+  unpar HI # LDA,
+  1 ,X STA,
+  t3 LDA,
+  lp STA,
+  t3 1 + LDY,
+  DEY,
+  lp 1 + STY,
+  t2 LDY,
+  0 # LDA,
+L: pr_2                  \ локалните = 0
+  t1 CPY,
+  pr_3 BEQ,
+  lp )Y STA,
+  INY,
+  pr_2 BNE,
+L: pr_3
+  t1 LDY,
+  pr_5 BEQ,
+L: pr_4                  \ параметрите от стека, последният е най-долу
+  tos LDA,
+  lp )Y STA,
+  INY,
+  tos 1 + LDA,
+  lp )Y STA,
+  PLA,
+  tos STA,
+  PLA,
+  tos 1 + STA,
+  INY,
+  pr_4 BNE,
+L: pr_5
+  next JMP,
+
+ALIGN2
+L: p_lallot  P: LALLOT   \ ( n -- адрес ) n байта в локалния стек, до края на функцията
+  ls LDA,                \ C = 1 при влизане
+  tos SBC,
+  TAY,
+  ls 1 + LDA,
+  tos 1 + SBC,
+  lsful_ BCC,
+  lsbot # CMP,
+  lsful_ BCC,
+  ls STY,
+  ls 1 + STA,
+  tos STY,
+  tos 1 + STA,
+  next JMP,
+L: lsful_
+  lsful JMP,
+
+\ 16 LQUAN - имената на func:, по 8 байта: [bcs][bcs][jmp lqc][0]; като при QUAN: xt чете, TO = xt-2 записва, AT = xt-4 адрес
+\ и трите входа отиват в lqc, а кое име и какво да се прави се вижда от w; k-тото (от 0) е xt на LQ1 + 8k
+ALIGN2
+L: lq
+$B0 C, 2 C, $B0 C, 0 C,
+L: p_lq1  P: LQ1
+$4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+$B0 C, 2 C, $B0 C, 0 C, $4C C,
+lqc ,
+0 C,
+L: lqc                   \ C = 1 при влизане;  w - lq = 8k+4 чете, 8k+2 записва, 8k адрес
+  w LDA,
+  lq LO # SBC,
+  A LSR,
+  A LSR,
+  $FF # EOR,
+  TAY,                   \ четене: 254-2k, иначе 255-2k
+  lq_st BCS,
+  A LSR,
+  tos 1 + LDA,
+  PHA,
+  tos LDA,
+  PHA,
+  lq_ad BCS,
+  lp )Y LDA,
+  tos STA,
+  INY,
+  lp )Y LDA,
+  tos 1 + STA,
+  next JMP,
+L: lq_st
+  DEY,
+  tos LDA,
+  lp )Y STA,
+  INY,
+  tos 1 + LDA,
+  lp )Y STA,
+  pdrop JMP,
+L: lq_ad
+  DEY,
+  TYA,
+  CLC,
+  lp ADC,
+  tos STA,
+  lp 1 + LDA,
+  0 # ADC,
+  tos 1 + STA,
+  next JMP,
 
 
 \ 11 търсене

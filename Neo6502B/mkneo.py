@@ -32,7 +32,7 @@ fnt=font(os.path.join(HERE,'cyr.txt'))
 kbd=layout(os.path.join(HERE,'kbd.txt')); fnt+=kbd[160]+kbd[161]
 if sym['phon']!=sym['font']+448 or sym['bds']!=sym['phon']+94: raise SystemExit('font, phon и bds трябва да са един след друг')
 if org+len(code)>sym['font']: raise SystemExit('BIOS-ът стига до шрифта (font)')
-if sym['font']+len(fnt)>0xFC00: raise SystemExit('шрифтът стига до ядрото на Neo ($FC00)')
+if sym['font']+len(fnt)>0xF600: raise SystemExit('буквите и подредбите стигат до локалния стек ($F600)')
 d=open(img,'rb').read(); parts=[]; i=0
 while i<len(d):
     ad,n=d[i]|d[i+1]<<8,d[i+2]|d[i+3]<<8; i+=4

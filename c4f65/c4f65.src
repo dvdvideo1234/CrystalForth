@@ -23,6 +23,10 @@ t1      equ  $10
 t2      equ  $12
 t3      equ  $14
 t4      equ  $16
+lp      equ  $24      ; рамката на func: adr(old_lp) - 256 ($18-$23 са на BIOS-а на Neo6502)
+ls      equ  $26      ; локалният стек: последният зает байт, расте надолу
+lstop   equ  $FC      ; от $FC00 надолу
+lsbot   equ  $F6      ; до $F600
 
 DS0     equ  $80      ; празният R стек (rsx)
 
@@ -1253,10 +1257,249 @@ p_abort:              ; =: ABORT   празен стек с данни, после QUIT
 p_quit:               ; =: QUIT    празен R стек, IP = нишката от quitv
   ldx   #DS0
   stx   rsx
+  lda   #0            ; и празен локален стек
+  sta   ls
+  lda   #lstop
+  sta   ls+1
   lda   quitv+1
   sta   ip+1
   ldy   quitv
   jmp   getw
+
+;----------------------------------------------------------------------
+; 10 локални променливи (local.f): рамка в локалния стек, отгоре надолу
+;    ret_adr  old_lp  p1 p2 .. pn  l1 l2 .. lm  [LALLOT ...]      lp = adr(old_lp) - 256, k-тото име е на (lp),256-2k
+;    в R на мястото на адреса за връщане остава unpar: всички изходи минават през него
+;----------------------------------------------------------------------
+  align2
+unpar:  dw  p_unpar+1
+p_unpar:              ; маха рамката: ip = ret_adr, ls = adr(ret_adr) + 2, lp = old_lp
+  inc   lp+1
+  ldy   #2
+  lda   (lp),y
+  sta   ipy
+  iny
+  lda   (lp),y
+  sta   ip+1
+  clc
+  lda   lp
+  adc   #4
+  sta   ls
+  lda   lp+1
+  adc   #0
+  sta   ls+1
+  ldy   #0
+  lda   (lp),y
+  tax
+  iny
+  lda   (lp),y
+  sta   lp+1
+  stx   lp
+  jmp   next
+
+lsmsg:
+  db    108,115,63,10,0    ; ls?
+lsful:                ; препълнен локален стек
+  ldx   #0
+lsf_1:
+  lda   lsmsg,x
+  beq   lsf_2
+  stx   t1
+  tay
+  lda   #0
+  jsr   $F000
+  ldx   t1
+  inx
+  bne   lsf_1
+lsf_2:
+  jmp   p_abort
+
+  align2
+p_par:                ; =: (PAR    клетка: 256-2p, 256-2(p+l)  ( p1..pn -- ) прави рамката
+  lda   (ip),y
+  sta   t1
+  iny
+  lda   (ip),y
+  sta   t2
+  iny
+  bne   pr_1
+  inc   ip+1
+pr_1:
+  sty   ipy
+  lda   ls            ; t3 = adr(old_lp) = ls - 4   (C = 1 при влизане)
+  sbc   #4
+  sta   t3
+  lda   ls+1
+  sbc   #0
+  sta   t3+1
+  clc                 ; ls = t3 - 2(p+l)
+  lda   t3
+  adc   t2
+  tax
+  lda   t3+1
+  adc   #255
+  cmp   #lsbot
+  bcc   lsful
+  stx   ls
+  sta   ls+1
+  ldy   #0
+  lda   lp
+  sta   (t3),y
+  iny
+  lda   lp+1
+  sta   (t3),y
+  iny
+  ldx   rsx           ; ret_adr от R в рамката, на мястото му unpar
+  lda   0,x
+  sta   (t3),y
+  iny
+  lda   1,x
+  sta   (t3),y
+  lda   #<unpar
+  sta   0,x
+  lda   #>unpar
+  sta   1,x
+  lda   t3
+  sta   lp
+  ldy   t3+1
+  dey
+  sty   lp+1
+  ldy   t2
+  lda   #0
+pr_2:                 ; локалните = 0
+  cpy   t1
+  beq   pr_3
+  sta   (lp),y
+  iny
+  bne   pr_2
+pr_3:
+  ldy   t1
+  beq   pr_5
+pr_4:                 ; параметрите от стека, последният е най-долу
+  lda   tos
+  sta   (lp),y
+  iny
+  lda   tos+1
+  sta   (lp),y
+  pla
+  sta   tos
+  pla
+  sta   tos+1
+  iny
+  bne   pr_4
+pr_5:
+  jmp   next
+
+  align2
+p_lallot:             ; =: LALLOT  ( n -- адрес ) n байта в локалния стек, до края на функцията
+  lda   ls            ; C = 1 при влизане
+  sbc   tos
+  tay
+  lda   ls+1
+  sbc   tos+1
+  bcc   lsful_
+  cmp   #lsbot
+  bcc   lsful_
+  sty   ls
+  sta   ls+1
+  sty   tos
+  sta   tos+1
+  jmp   next
+lsful_:
+  jmp   lsful
+
+; 16 LQUAN - имената на func:, по 8 байта: [bcs][bcs][jmp lqc][0]; като при QUAN: xt чете, TO = xt-2 записва, AT = xt-4 адрес
+;   и трите входа отиват в lqc, а кое име и какво да се прави се вижда от w; k-тото (от 0) е xt на LQ1 + 8k
+  align2
+lq:
+  db    $B0,2,$B0,0
+p_lq1:                ; =: LQ1
+  db    $4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+  db    $B0,2,$B0,0,$4C
+  dw    lqc
+  db    0
+lqc:                  ; C = 1 при влизане;  w - lq = 8k+4 чете, 8k+2 записва, 8k адрес
+  lda   w
+  sbc   #<lq
+  lsr   a
+  lsr   a
+  eor   #$FF
+  tay                 ; четене: 254-2k, иначе 255-2k
+  bcs   lq_st
+  lsr   a
+  lda   tos+1
+  pha
+  lda   tos
+  pha
+  bcs   lq_ad
+  lda   (lp),y
+  sta   tos
+  iny
+  lda   (lp),y
+  sta   tos+1
+  jmp   next
+lq_st:
+  dey
+  lda   tos
+  sta   (lp),y
+  iny
+  lda   tos+1
+  sta   (lp),y
+  jmp   pdrop
+lq_ad:
+  dey
+  tya
+  clc
+  adc   lp
+  sta   tos
+  lda   lp+1
+  adc   #0
+  sta   tos+1
+  jmp   next
 
 ;----------------------------------------------------------------------
 ; 11 търсене
