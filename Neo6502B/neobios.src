@@ -1,0 +1,300 @@
+; neobios.src - BIOS на c4f65 за Olimex Neo6502 (съобщения към RP2040 през $FF00)
+;   същите входове като host.py: $F000 EMIT, $F004 KEY, $F008 INCLUDE, $F00C BACCEPT, $F014 FCREATE, $F018 FWRITE
+;   ($F010 BREAD не е направен: винаги връща $FFFF)
+;   нулева страница: $18-$22; канали за файлове: 1..6 за INCLUDE, 7 за запис (0 ползва самият фърмуер)
+;   старт: start - отваря AUTO.F, ако го има, и скача в COLD ($0300)
+;   сглобява се с ..\c4f65\asm6502.py от mkneo.py; <етикет и >етикет само за етикети, дефинирани по-нагоре
+cmd     equ  $FF00
+fun     equ  $FF01
+err     equ  $FF02
+par     equ  $FF04
+p1      equ  $FF05
+p2      equ  $FF06
+p3      equ  $FF07
+p4      equ  $FF08
+buf     equ  $18
+q       equ  $1A
+pos     equ  $1C
+hnd     equ  $20
+cut     equ  $21
+cnt     equ  $22
+        org  $F000
+  jmp   emit
+  nop
+  jmp   key
+  nop
+  jmp   incl
+  nop
+  jmp   bacc
+  nop
+  jmp   nobr
+  nop
+  jmp   fcre
+  nop
+  jmp   fwr
+  nop
+auto:
+  db    6,65,85,84,79,46,70
+; ---- старт: файл AUTO.F, ако го има, после ядрото
+start:
+  cld
+  sei
+  ldx   #$FF
+  txs
+  lda   #0
+  sta   hnd
+  ldy   #<auto
+  lda   #>auto
+  jsr   incl
+  jmp   $0300
+; ---- съобщение: X = група, A = функция
+send:
+  sta   fun
+  stx   cmd
+wait:
+  lda   cmd
+  bne   wait
+  lda   err
+  rts
+fio:
+  ldx   #3
+  bne   send
+emit:
+  jsr   wait
+  cpy   #10
+  bne   em1
+  ldy   #13
+em1:
+  sty   par
+  lda   #6
+  ldx   #2
+  bne   send
+curs:
+  ldy   #24
+  bne   em1
+key:
+  jsr   curs
+ke1:
+  lda   #1
+  ldx   #2
+  jsr   send
+  lda   par
+  beq   ke1
+  pha
+  jsr   curs
+  pla
+  tay
+  lda   #1
+  rts
+; ---- INCLUDE: канали 1..6
+incl:
+  sta   p2
+  sty   p1
+  cmp   #0
+  bne   in1
+  cpy   #0
+  bne   in1
+in0:
+  lda   hnd
+  beq   ok0
+  jsr   clos
+  jmp   in0
+in1:
+  ldy   hnd
+  cpy   #6
+  bcs   bad
+  iny
+  sty   par
+  lda   #0
+  sta   p3
+  lda   #4
+  jsr   fio
+  bne   bad
+  inc   hnd
+ok0:
+  lda   #0
+  tay
+  rts
+bad:
+  ldy   #1
+  lda   #0
+  rts
+clos:
+  lda   hnd
+  sta   par
+  dec   hnd
+  lda   #5
+  jmp   fio
+; ---- ред от файла: чете MAX байта, търси края, връща се след него
+bacc:
+  sty   buf
+  sta   buf+1
+  clc
+  tya
+  adc   #2
+  sta   q
+  lda   buf+1
+  adc   #0
+  sta   q+1
+ba0:
+  ldy   #1
+  lda   #0
+  sta   (buf),y
+  lda   hnd
+  bne   ba1
+  lda   #$FF
+  tay
+  rts
+ba1:
+  sta   par
+  lda   #7
+  jsr   fio
+  ldx   #3
+ba2:
+  lda   p1,x
+  sta   pos,x
+  dex
+  bpl   ba2
+  lda   hnd
+  sta   par
+  lda   q
+  sta   p1
+  lda   q+1
+  sta   p2
+  ldy   #0
+  sty   p4
+  lda   (buf),y
+  cmp   #$FF
+  bne   ba3
+  lda   #254
+ba3:
+  sta   p3
+  lda   #8
+  jsr   fio
+  lda   p3
+  sta   cnt
+  bne   ba4
+  jsr   clos
+  jmp   ba0
+ba4:
+  lda   #0
+  sta   cut
+  ldy   #0
+ba5:
+  lda   (q),y
+  cmp   #10
+  beq   baeol
+  cmp   #32
+  bcs   ba6
+  lda   #32
+  sta   (q),y
+ba6:
+  cmp   #32
+  bne   ba7
+  iny
+  sty   cut
+  dey
+ba7:
+  iny
+  cpy   cnt
+  bne   ba5
+  ldy   #0
+  lda   cnt
+  cmp   (buf),y
+  bne   bafin
+  lda   cut
+  beq   bafin
+  tay
+  tax
+  bne   baskp
+bafin:
+  ldy   cnt
+  tya
+  tax
+  jmp   baskp
+baeol:
+  tya
+  tax
+  inx
+baskp:                  ; Y = дължина, X = колко да се прескочи
+  tya
+  pha
+  txa
+  clc
+  adc   pos
+  sta   p1
+  ldx   #1
+  ldy   #3
+ba8:
+  lda   pos,x
+  adc   #0
+  sta   p1,x
+  inx
+  dey
+  bne   ba8
+  lda   hnd
+  sta   par
+  lda   #6
+  jsr   fio
+  pla
+  ldy   #1
+  sta   (buf),y
+  tay
+  lda   #0
+  rts
+nobr:
+  lda   #$FF
+  tay
+  rts
+; ---- запис: канал 7
+fcre:
+  pha
+  tya
+  pha
+  lda   #7
+  sta   par
+  lda   #5
+  jsr   fio
+  pla
+  sta   p1
+  pla
+  sta   p2
+  ora   p1
+  beq   fok
+  lda   #7
+  sta   par
+  lda   #3
+  sta   p3
+  lda   #4
+  jsr   fio
+fok:
+  lda   #0
+  ldx   err
+  beq   fo1
+  ldx   #1
+fo1:
+  txa
+  tay
+  lda   #0
+  rts
+fwr:
+  sty   q
+  sta   q+1
+  ldy   #3
+fw1:
+  lda   (q),y
+  sta   p1,y
+  dey
+  bpl   fw1
+  lda   #7
+  sta   par
+  lda   #9
+  jsr   fio
+  bne   fw2
+  ldy   p3
+  lda   p4
+  rts
+fw2:
+  lda   #0
+  tay
+  rts
