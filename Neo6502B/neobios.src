@@ -18,6 +18,9 @@ pos     equ  $1C
 hnd     equ  $20
 cut     equ  $21
 cnt     equ  $22
+font    equ  $F300      ; рисунките на буквите от cyr.txt (448 байта), слага ги mkneo.py
+phon    equ  $F4C0      ; подредбите от kbd.txt: знаците 33-126, по 94 байта; фонетична
+bds     equ  $F51E      ; БДС
         org  $F000
   jmp   emit
   nop
@@ -43,10 +46,62 @@ start:
   txs
   lda   #0
   sta   hnd
+  jsr   cyr
+  jsr   fkeys
   ldy   #<auto
   lda   #>auto
   jsr   incl
   jmp   $0300
+; ---- F1 и F2: какво пращат (2,4)
+fk1:
+  db    1,160
+fk2:
+  db    1,161
+fkeys:
+  lda   #1
+  ldx   #<fk1
+  ldy   #>fk1
+  jsr   fkey
+  lda   #2
+  ldx   #<fk2
+  ldy   #>fk2
+fkey:
+  sta   par
+  stx   p2
+  sty   p3
+  lda   #4
+  ldx   #2
+  jmp   send
+; ---- кирилицата: 64 знака по 7 реда от font към 192-255 (2,5)
+cyr:
+  lda   #<font
+  sta   q
+  lda   #>font
+  sta   q+1
+  lda   #192
+  sta   cnt
+cy1:
+  lda   cnt
+  sta   par
+  ldy   #6
+cy2:
+  lda   (q),y
+  sta   p1,y
+  dey
+  bpl   cy2
+  lda   #5
+  ldx   #2
+  jsr   send
+  clc
+  lda   q
+  adc   #7
+  sta   q
+  bcc   cy3
+  inc   q+1
+cy3:
+  inc   cnt
+  bne   cy1
+  rts
 ; ---- съобщение: X = група, A = функция
 send:
   sta   fun
@@ -80,12 +135,42 @@ ke1:
   jsr   send
   lda   par
   beq   ke1
+  cmp   #160            ; F1 и F2 дават кодове 160 и 161: сменят подредбата, не стигат до Forth
+  beq   ksw
+  cmp   #161
+  beq   ksw
+  cmp   #33
+  bcc   kok
+  cmp   #127
+  bcs   kok
+  tax
+  lda   kmode
+  beq   klat
+  cmp   #160
+  bne   kbds
+  lda   phon-33,x
+  bne   kok
+kbds:
+  lda   bds-33,x
+  bne   kok
+klat:
+  txa
+kok:
   pha
   jsr   curs
   pla
   tay
   lda   #1
   rts
+ksw:                    ; същият клавиш втори път връща латиницата
+  cmp   kmode
+  bne   ks1
+  lda   #0
+ks1:
+  sta   kmode
+  jmp   ke1
+kmode:                  ; 0 латиница, 160 фонетична, 161 БДС
+  db    0
 ; ---- INCLUDE: канали 1..6
 incl:
   sta   p2
