@@ -3,7 +3,7 @@
 ;   ($F010 BREAD не е направен: винаги връща $FFFF)
 ;   нулева страница: $18-$22; канали за файлове: 1..5 за INCLUDE, 6 за блоковете, 7 за запис (0 ползва самият фърмуер)
 ;   старт: start - отваря AUTO.F, ако го има, и скача в COLD ($0300)
-;   сглобява се с ..\c4f65t\asm6502.py от mkneo.py; <етикет и >етикет само за етикети, дефинирани по-нагоре
+;   сглобява се с ..\c4f65\asm6502.py от mkneo.py; <етикет и >етикет само за етикети, дефинирани по-нагоре
 cmd     equ  $FF00
 fun     equ  $FF01
 err     equ  $FF02
@@ -54,11 +54,13 @@ start:
   lda   #>auto
   jsr   incl
   jmp   $0300
-; ---- F1 и F2: какво пращат (2,4)
+; ---- F1, F2 и F3: какво пращат (2,4)
 fk1:
   db    1,160
 fk2:
   db    1,161
+fk3:
+  db    1,162
 fkeys:
   lda   #1
   ldx   #<fk1
@@ -67,6 +69,10 @@ fkeys:
   lda   #2
   ldx   #<fk2
   ldy   #>fk2
+  jsr   fkey
+  lda   #3
+  ldx   #<fk3
+  ldy   #>fk3
 fkey:
   sta   par
   stx   p2
@@ -137,10 +143,12 @@ ke1:
   jsr   send
   lda   par
   beq   ke1
-  cmp   #160            ; F1 и F2 дават кодове 160 и 161: сменят подредбата, не стигат до Forth
+  cmp   #160            ; F1 F2 F3 дават кодове 160 161 162: сменят подредбата и главните букви, не стигат до Forth
   beq   ksw
   cmp   #161
   beq   ksw
+  cmp   #162
+  beq   kcp
   cmp   #33
   bcc   kok
   cmp   #127
@@ -157,7 +165,24 @@ kbds:
   bne   kok
 klat:
   txa
-kok:
+kok:                    ; главни: буквите A-Z a-z и А-я си сменят големината (Shift дава малка)
+  ldx   caps
+  beq   k2
+  cmp   #192
+  bcs   kcs
+  tay
+  ora   #$20
+  cmp   #97
+  bcc   kno
+  cmp   #123
+  bcs   kno
+  tya
+kcs:
+  eor   #$20
+  bne   k2
+kno:
+  tya
+k2:
   pha
   jsr   curs
   pla
@@ -171,6 +196,13 @@ ksw:                    ; същият клавиш втори път връща латиницата
 ks1:
   sta   kmode
   jmp   ke1
+kcp:                    ; F3: главни / малки
+  lda   caps
+  eor   #1
+  sta   caps
+  jmp   ke1
+caps:                   ; 1 = главни (при старт), 0 = както идва от клавиатурата
+  db    1
 kmode:                  ; 0 латиница, 160 фонетична, 161 БДС
   db    0
 ; ---- INCLUDE: канали 1..5

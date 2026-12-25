@@ -59,7 +59,7 @@ CREATE FBUFS   0 ,  0 ,  0 ,  0 ,  0 ,  0 ,  0 ,  0 ,               \ <> 0 = про
    DUP #BLKS U< 0= IF ." няма блок " U. CR ABORT THEN `NEW SWAP ^NUM ! DUP BLKLEN 0 FILL ;
 : BLOCK ( num -- адрес ) DUP ?BUF IF DROP @BUF EXIT THEN `NEW SWAP 2DUP RBLK ^NUM ! ;
 \ ---- файл с блокове
-: WINDOW ( мл ст -- ) BLK 1+ IF ." WINDOW: не от блок" CR ABORT THEN FLUSH TO BLKOFST ;   \ кратно на BLKLEN
+: BLKWIN ( мл ст -- ) BLK 1+ IF ." BLKWIN: не от блок" CR ABORT THEN FLUSH TO BLKOFST ;   \ кратно на BLKLEN
 : -USE FLUSH FCLOSE ;
 : USED ( име -- ) -USE 0. TO BLKOFST FOPEN IF ." няма такъв файл" CR ABORT THEN ;
 : USING TOKEN? USED ;

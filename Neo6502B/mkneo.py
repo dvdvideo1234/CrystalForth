@@ -1,8 +1,8 @@
 # -*- coding: cp1251 -*-
 # mkneo.py - C4F65.IMG (от TSAVE) + neobios.src + cyr.txt + kbd.txt -> c4f65.neo, изпълним файл за Neo6502
-#   py mkneo.py [образ.IMG] [изход.neo]     по подразбиране ..\\c4f65t\\C4F65.IMG и c4f65.neo
+#   py mkneo.py [образ.IMG] [изход.neo]     по подразбиране ..\\c4f65\\C4F65.IMG и c4f65.neo
 import os, sys
-HERE=os.path.dirname(os.path.abspath(__file__)); C4F=os.path.join(HERE,'..','c4f65t'); sys.path.insert(0,C4F)
+HERE=os.path.dirname(os.path.abspath(__file__)); C4F=os.path.join(HERE,'..','c4f65'); sys.path.insert(0,C4F)
 import asm6502
 a=sys.argv[1:]
 img=a[0] if a else os.path.join(C4F,'C4F65.IMG'); out=a[1] if len(a)>1 else os.path.join(HERE,'c4f65.neo')

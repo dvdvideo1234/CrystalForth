@@ -42,9 +42,9 @@ T2=[('BLKLEN . C/L . NBUFS .','512 32 8  ok'),
     ('USING S.SCR\n0 LOAD 7 .\n1 LOAD BLK .',' ok\n1 2 3 4 5 6 7  ok\n1 2 3 4 5 6 7 8 9 9 8 7 6 5 4 3 2 1 -1  ok'),
     ('2 NEWFILE N.BLK\n1 WIPE 2 P : SQ DUP * ; \\ do kraia NOWORD\n15 P 5 SQ .\n1 LOAD\n1 LIST',' ok\n ok\n ok\n25  ok\n1 \n'+''.join('%2d  %s\n'%(i,{2:': SQ DUP * ; \\ do kraia NOWORD',15:'5 SQ .'}.get(i,'').ljust(32)) for i in range(16))+' ok'),
     # прозорецът: BIG.BLK е 40 MB, всеки блок започва с номера си / 256 и номера си
-    ('USING BIG.BLK\n#BLKS U. 65534 BLOCK DUP @ U. 2+ @ U.\n$2000000. WINDOW #BLKS U. 5 BLOCK DUP @ U. 2+ @ U.\n7 5 BLOCK 4 + ! UPDATE 0. WINDOW 5 BLOCK DUP 2+ @ U. 4 + @ .\n$2000000. WINDOW 5 BLOCK 4 + @ . BLKOFST H. H.',' ok\n65535 65534 0  ok\n16384 5 1  ok\n0 0  ok\n7 200 0  ok'),
-    ('USING BIG.BLK\n$2000200. WINDOW #BLKS U. 0 BLOCK @ . 1 BLKS+ #BLKS U.\n$3000000. WINDOW #BLKS .\n0 BLOCK\nUSING A.BLK\n#BLKS . BLKOFST . .',' ok\n16383 1 16384  ok\n0  ok\nняма блок 0 \n ok\n5 0 0  ok'),
-    ('USING S.SCR\n512. WINDOW 0 LOAD\n: W 0. WINDOW ;\n0 WIPE 0 P W\n0 LOAD\n5 .',' ok\n0 2 4 6 8 8 6 4 2 0  ok\n ok\n ok\nWINDOW: не от блок\n5  ok'),
+    ('USING BIG.BLK\n#BLKS U. 65534 BLOCK DUP @ U. 2+ @ U.\n$2000000. BLKWIN #BLKS U. 5 BLOCK DUP @ U. 2+ @ U.\n7 5 BLOCK 4 + ! UPDATE 0. BLKWIN 5 BLOCK DUP 2+ @ U. 4 + @ .\n$2000000. BLKWIN 5 BLOCK 4 + @ . BLKOFST H. H.',' ok\n65535 65534 0  ok\n16384 5 1  ok\n0 0  ok\n7 200 0  ok'),
+    ('USING BIG.BLK\n$2000200. BLKWIN #BLKS U. 0 BLOCK @ . 1 BLKS+ #BLKS U.\n$3000000. BLKWIN #BLKS .\n0 BLOCK\nUSING A.BLK\n#BLKS . BLKOFST . .',' ok\n16383 1 16384  ok\n0  ok\nняма блок 0 \n ok\n5 0 0  ok'),
+    ('USING S.SCR\n512. BLKWIN 0 LOAD\n: W 0. BLKWIN ;\n0 WIPE 0 P W\n0 LOAD\n5 .',' ok\n0 2 4 6 8 8 6 4 2 0  ok\n ok\n ok\nBLKWIN: не от блок\n5  ok'),
     ('2 NEWFILE N1.BLK\n3 NEWFILE N2.BLK\n#BLKS .\nUSING N1.BLK\n#BLKS .',' ok\n ok\n3  ok\n ok\n2  ok'),
     ('1.5 DVALUE Q Q . .\n$12345678. TO Q Q H. H. : S -3. TO Q ; S Q . .','0 15  ok\n1234 5678 -1 -3  ok')]
 BIG=b''.join((i&65535).to_bytes(2,'little')+(i>>16).to_bytes(2,'little')+bytes(508) for i in range(81920))

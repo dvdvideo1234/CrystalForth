@@ -73,11 +73,6 @@ p_exec:               ; =: EXEC
   jmp   nx_1
 
   align2
-p_caldp:              ; =: C@A+  
-  ldx   #ar
-  bne   _cldp
-
-  align2
 p_ld:                 ; =: @
   clc
 
@@ -99,6 +94,11 @@ wpushax:              ; нов връх = A:X (A = старши): @ pushlen и имената на func
   txa
   pha
   jmp   next
+
+  align2
+p_caldp:              ; =: C@A+  
+  ldx   #ar
+  bne   _cldp
 
   align2
 p_crldp:              ; =: C@R+
@@ -911,6 +911,10 @@ px_1:
 
 
   align2
+n_execute:            ; =: EXECUTE    на адрес тос се изпълнява нишка
+  dw    p_asm+1
+
+  align2
 p_pushx:              ; =: PUSH;   IP = TOP
   pla
   tay
@@ -1239,32 +1243,27 @@ p_ldsta:              ; =: @!A
 
   align2
 p_wstr:               ; =: STR   ( a -- a+2 [a] )
-  pla
-  sta   len
-  pla
-  sta   len+1
-  ldx   #len
-  jsr   ldd
-str_1:                ; ( -- len A:Y )
-  tax
-  lda   len+1
-  pha
-  lda   len
-  pha
-  txa
-  jmp   wpush
+  clc
 
   align2
 p_cstr:               ; =: CSTR  ( a -- a+1 c )
-  pla
-  sta   len
-  pla
-  sta   len+1
   ldx   #len
-  jsr   ldat
+  pla
+  sta   0,x
+  pla
+  sta   1,x
+  jsr   bwq
+  bcc   str_1
   tay
   lda   #0
-  beq   str_1
+str_1:                ; ( -- len A:Y )
+  sta   ch
+  lda   1,x
+  pha
+  lda   0,x
+  pha
+  lda   ch
+  jmp   wpush
 
 ;----------------------------------------------------------------------
 ; 8 изпълнявани от компилатора  (IP = ip+1:Y сочи клетката след командата)
@@ -1983,12 +1982,10 @@ _mrot:                ; X = Y = S: върхът <-> третата клетка
 _swap:                ; върхът <-> втората
   inx
   inx
-  inx
-  iny
-  jsr   _sw_b
-  inx
-  iny
+  jsr   _sw_b         ; два байта
 _sw_b:                ; един байт
+  inx
+  iny
   lda   $100,x
   pha
   lda   $100,y
@@ -1997,6 +1994,8 @@ _sw_b:                ; един байт
   sta   $100,y
   rts
 
+bwq:
+  bcs   ldat
 ldd:
   jsr   ldat
   tay
@@ -2049,10 +2048,7 @@ nipay:
   rts
 
 getmthd:
-  inx
-  ldy   $100,x
-  inx
-  lda   $100,x
+  JSR   nipay
   sta   w+1
   iny
   bne   _incw

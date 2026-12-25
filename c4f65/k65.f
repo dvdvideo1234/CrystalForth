@@ -68,7 +68,7 @@ $EFF0 CONST FIRST
 : C!+ PUSH C!R+ POP ;
 : ALLOT |H + ;
 : SAVE! ( W ADR -- ) \ ВЪЗВРЪЩА ПРЕДИШНАТА СТОЙНОСТ [ADR]
- XR I @ PUSH SWAP J !  EXEC POP POP!; ,<
+ A! @!A XA PUSH A@ EXECUTE POP POP!; ,<    \ сменя A; остатъкът на викащата дума се изпълнява с W в ADR
 
 \ ---- вход и изход
 : CR 10 EMIT ;

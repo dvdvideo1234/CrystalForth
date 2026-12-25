@@ -69,11 +69,6 @@ L: p_exec  P: EXEC
   nx_1 JMP,
 
 ALIGN2
-L: p_caldp  P: C@A+
-  ar # LDX,
-  _cldp BNE,
-
-ALIGN2
 L: p_ld  P: @
   CLC,
 
@@ -95,6 +90,11 @@ L: wpushax               \ нов връх = A:X (A = старши): @ pushlen и имената на f
   TXA,
   PHA,
   next JMP,
+
+ALIGN2
+L: p_caldp  P: C@A+
+  ar # LDX,
+  _cldp BNE,
 
 ALIGN2
 L: p_crldp  P: C@R+
@@ -907,6 +907,10 @@ L: px_1
 
 
 ALIGN2
+L: n_execute  N: EXECUTE \ на адрес тос се изпълнява нишка
+p_asm 1 + ,
+
+ALIGN2
 L: p_pushx  P: PUSH;     \ IP = TOP
   PLA,
   TAY,
@@ -1235,32 +1239,27 @@ L: p_ldsta  P: @!A
 
 ALIGN2
 L: p_wstr  P: STR        \ ( a -- a+2 [a] )
-  PLA,
-  len STA,
-  PLA,
-  len 1 + STA,
-  len # LDX,
-  ldd JSR,
-L: str_1                 \ ( -- len A:Y )
-  TAX,
-  len 1 + LDA,
-  PHA,
-  len LDA,
-  PHA,
-  TXA,
-  wpush JMP,
+  CLC,
 
 ALIGN2
 L: p_cstr  P: CSTR       \ ( a -- a+1 c )
-  PLA,
-  len STA,
-  PLA,
-  len 1 + STA,
   len # LDX,
-  ldat JSR,
+  PLA,
+  0 ,X STA,
+  PLA,
+  1 ,X STA,
+  bwq JSR,
+  str_1 BCC,
   TAY,
   0 # LDA,
-  str_1 BEQ,
+L: str_1                 \ ( -- len A:Y )
+  ch STA,
+  1 ,X LDA,
+  PHA,
+  0 ,X LDA,
+  PHA,
+  ch LDA,
+  wpush JMP,
 
 
 \ 8 изпълнявани от компилатора  (IP = ip+1:Y сочи клетката след командата)
@@ -1979,12 +1978,10 @@ L: _mrot                 \ X = Y = S: върхът <-> третата клетка
 L: _swap                 \ върхът <-> втората
   INX,
   INX,
-  INX,
-  INY,
-  _sw_b JSR,
-  INX,
-  INY,
+  _sw_b JSR,             \ два байта
 L: _sw_b                 \ един байт
+  INX,
+  INY,
   $100 ,X LDA,
   PHA,
   $100 ,Y LDA,
@@ -1993,6 +1990,8 @@ L: _sw_b                 \ един байт
   $100 ,Y STA,
   RTS,
 
+L: bwq
+  ldat BCS,
 L: ldd
   ldat JSR,
   TAY,
@@ -2045,10 +2044,7 @@ L: nipay
   RTS,
 
 L: getmthd
-  INX,
-  $100 ,X LDY,
-  INX,
-  $100 ,X LDA,
+  nipay JSR,
   w 1 + STA,
   INY,
   _incw BNE,
