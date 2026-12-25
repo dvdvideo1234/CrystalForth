@@ -542,6 +542,33 @@ p_nand:               ; =: NAND
   eor   #$ff
   jmp   wpush
 
+  align2
+p_ploop:              ; =: (+LOOP    ( n -- )  R: ( граница+$8000 брояч-граница-$8000 );  край при препълване, нагоре или надолу
+  ldx   rsx
+  clc
+  pla
+  adc   0,x
+  sta   0,x
+  pla
+  adc   1,x
+  jmp   lp_s
+
+  align2
+p_loop:               ; =: (LOOP     +1
+  ldx   rsx
+  inc   0,x
+  bne   lp_j
+  lda   1,x
+  adc   #0            ; C = 1 от входа
+lp_s:
+  sta   1,x
+  bvc   lp_j
+  jsr   rpop          ; край: маха двете клетки
+  jsr   rpop
+  jmp   pskip
+lp_j:
+  jmp   pjump
+
 ;----------------------------------------------------------------------
 ; 2 математика
 ;----------------------------------------------------------------------

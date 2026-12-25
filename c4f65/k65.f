@@ -249,6 +249,16 @@ M: :." (.";
 : REPEAT` :JUMP , THEN` ;
 : FOR` :FOR CALL` HERE ;
 : NEXT` SWAP THEN` :NEXT , ;
+\ ---- граница начало DO ... LOOP    ... n +LOOP    IDO е броячът (I J K са за FOR);  LEAVE излиза веднага
+\   в R: ( граница+$8000 брояч-граница-$8000 ), затова LOOP само прибавя 1 и гледа за препълване
+: (DO POP ROT $8000 + DUP PUSH ROT SWAP - PUSH PUSH; ,<
+: IDO J K + ;                          \ I е адресът за връщане; $8000 се унищожават
+0 VALUE `LV                            \ веригата на LEAVE: всяка клетка сочи предишната, 0 = край
+: DO` ['] (DO , `LV 0 TO `LV HERE ;
+: LEAVE` ['] RDROP DUP , , :JUMP H `LV , TO `LV ;
+: +LOOP` ['] (+LOOP 
+: `LP , , HERE `LV BEGIN ?DUP WHILE A! DUP @!A REPEAT DROP TO `LV ;
+: LOOP` ['] (LOOP `LP ;
 : RECURSE` T @ , ;
 : [']` ' LITERAL ;
 : [` ,<` ;
