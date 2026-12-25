@@ -1,9 +1,9 @@
 ; neobios.src - BIOS на c4f65 за Olimex Neo6502 (съобщения към RP2040 през $FF00)
-;   същите входове като host.py: $F000 EMIT, $F004 KEY, $F008 INCLUDE, $F00C BACCEPT, $F014 FCREATE, $F018 FWRITE
+;   същите входове като host.py: $F000 EMIT, $F004 KEY, $F008 INCLUDE, $F00C BACCEPT, $F014 FCREATE, $F018 FWRITE, $F01C FIO
 ;   ($F010 BREAD не е направен: винаги връща $FFFF)
-;   нулева страница: $18-$22; канали за файлове: 1..6 за INCLUDE, 7 за запис (0 ползва самият фърмуер)
+;   нулева страница: $18-$22; канали за файлове: 1..5 за INCLUDE, 6 за блоковете, 7 за запис (0 ползва самият фърмуер)
 ;   старт: start - отваря AUTO.F, ако го има, и скача в COLD ($0300)
-;   сглобява се с ..\c4f65\asm6502.py от mkneo.py; <етикет и >етикет само за етикети, дефинирани по-нагоре
+;   сглобява се с ..\c4f65t\asm6502.py от mkneo.py; <етикет и >етикет само за етикети, дефинирани по-нагоре
 cmd     equ  $FF00
 fun     equ  $FF01
 err     equ  $FF02
@@ -35,6 +35,8 @@ bds     equ  $F51E      ; БДС
   jmp   fcre
   nop
   jmp   fwr
+  nop
+  jmp   blio
   nop
 auto:
   db    6,65,85,84,79,46,70
@@ -171,7 +173,7 @@ ks1:
   jmp   ke1
 kmode:                  ; 0 латиница, 160 фонетична, 161 БДС
   db    0
-; ---- INCLUDE: канали 1..6
+; ---- INCLUDE: канали 1..5
 incl:
   sta   p2
   sty   p1
@@ -186,7 +188,7 @@ in0:
   jmp   in0
 in1:
   ldy   hnd
-  cpy   #6
+  cpy   #5
   bcs   bad
   iny
   sty   par
@@ -382,4 +384,31 @@ fw1:
 fw2:
   lda   #0
   tay
+  rts
+; ---- блокове: канал 6;  A:Y -> [функция:1][p1..p4:4], функциите на група 3 (4 отваря .. 10 размер); p1..p4 се връщат в блока
+blio:
+  sty   q
+  sta   q+1
+  ldy   #4
+bl1:
+  lda   (q),y
+  sta   par,y
+  dey
+  bne   bl1
+  lda   #6
+  sta   par
+  lda   (q),y
+  jsr   fio
+  ldy   #4
+bl2:
+  lda   par,y
+  sta   (q),y
+  dey
+  bne   bl2
+  lda   err
+  beq   bl3
+  lda   #1
+bl3:
+  tay
+  lda   #0
   rts
