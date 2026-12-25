@@ -4,21 +4,22 @@
 
 \ моделът е като в c4f: пряка нишка; клетка с нечетен xt = машинен код на адрес xt-1,
 \ с четен xt = нишка (вложено извикване).  Примитивите започват на четен адрес (align).
-\ регистри (нулевата страница):  tos = TOP (върхът на стека с данни), w = W, wa = WA, ar = AR (A)
+\ целият стек с данни е в $0100; c4f65t е вариантът с TOP в нулевата страница
+\ нулева страница:  len = временен връх (думата го сваля от стека, резултатът се връща с pha), w = W, wa = WA, ar = AR (A)
 \ IP = ip+1 : ipy -- ip (младшият байт) е винаги 0, ipy е отместването;  в примитивите Y = ipy при влизане
 \ R стекът: нулевата страница $80..$FF, кръгов, расте надолу; указателят е в rsx (връх = 0,x / 1,x)
 \ стекът с данни: апаратният стек на 6502 ($0100-$01FF); при PUSH първо старшият байт, после младшият
-\ (tsx / inx -> NOS = $100,x / $101,x);  при влизане в примитив C = 1 (от нечетния xt)
+\ (tsx / inx -> TOP = $100,x / $101,x; след още inx / inx - NOS), така е кръгов;  при влизане в примитив C = 1 (от нечетния xt)
 \ вход и изход: BIOS на host.py (JSR $F000 EMIT, $F004 KEY, $F008 INCLUDE, $F00C BACCEPT)
 \ името на всеки примитив в речника е в коментара „=: ИМЕ“ (оттам го чете xc65.py)
 
-$02 =L tos
+$02 =L len               \ временен връх; брой при (CMOVE MPUSH S=
 $04 =L rsx               \ save pointer to R-стек stack
 $05 =L ip                \ ip.lo :=0
 $07 =L ipy               \ ipy = ip.offset  / PC = (IP.HI:iny)
 $08 =L ch
 $0A =L w
-$0C =L wa
+$0C =L dn                \ стъпка на брояча в речника: 2 = брои, 0 = не (stat.f)
 $0E =L ar
 $10 =L t1
 $12 =L t2
@@ -37,6 +38,7 @@ L: cold                  \ студен старт: стековете, после нишката от quitv
   CLD,
   0 # LDY,
   ip STY,
+  dn STY,                \ броенето е изключено
   p_abort JMP,           \ ABORT: стекът с данни, после QUIT: R стекът
 L: quitv 0 ,             \ нишката на QUIT (пише я xc65.py)
 
@@ -55,38 +57,58 @@ L: p_retcode  P: (;F>    \ - след  него - fall-thru  валиден машинен код за прим
   jmpa JMP,              \ c не е променен (=1, както при вход в примитив)
 
 ALIGN2
-L: p_ldexec  P: @EXEC    \ ; @
-  _ldat JSR,
+L: n_ldexec  N: @EXEC    \ ; @
+p_ld 1 + , p_retcode 1 + ,
 
 ALIGN2
 L: p_exec  P: EXEC
-  TSX,
-  dodrop JSR,
-  TXS,
-  ch LDX,
-  ch LSR,                \ C = нечетен xt
-  ipy LDY,
+  PLA,
+  TAX,
+  A LSR,                 \ C = битът на xt
+  PLA,                   \ Y = ipy още от входа
   nx_1 JMP,
+
+ALIGN2
+L: p_caldp  P: C@A+
+  ar # LDX,
+  _cldp BNE,
+
+ALIGN2
+L: p_ld  P: @
+  CLC,
+
+ALIGN2
+L: p_cld  P: C@
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+  0 # LDY,
+  len )Y LDA,
+  wpush0a BCS,
+  TAX,
+  INY,
+  len )Y LDA,
+
+L: wpushax               \ нов връх = A:X (A = старши): @ pushlen и имената на func:
+  PHA,
+  TXA,
+  PHA,
+  next JMP,
 
 ALIGN2
 L: p_crldp  P: C@R+
   rsx LDX,
 L: _cldp
   ldat JSR,
-L: wpush0a               \ TOP = 0:A
+L: wpush0a               \ нов връх = 0:A
   TAY,
-L: wpush0y               \ TOP = 0:Y
+L: wpush0y               \ нов връх = 0:Y
   0 # LDA,
-L: wpush                 \ стария TOP -> стека, TOP = A:Y (A = старши)
-  TAX,
-L: wpushxy
-  tos 1 + LDA,
+L: wpush                 \ нов връх = A:Y (A = старши)
   PHA,
-  tos LDA,
+  TYA,
   PHA,
-L: topstor
-  tos STY,
-  tos 1 + STX,
 
 L: next
   ipy LDY,
@@ -116,6 +138,11 @@ L: nest                  \ четен xt -> нишка: R <- ip, ip = w
   ip 1 + STA,
   next JMP,
 
+L: pushlen               \ нов връх = len
+  len LDX,
+  len 1 + LDA,
+  wpushax JMP,
+
 ALIGN2
 L: p_2drop  P: 2DROP
   PLA,
@@ -123,19 +150,20 @@ L: p_2drop  P: 2DROP
 
 ALIGN2
 L: p_drop  P: DROP
-L: pdrop                 \ TOP = снетия NOS
   PLA,
-  tos STA,
   PLA,
-  tos 1 + STA,
-  next JMP,
+  getw JMP,
 
 ALIGN2
 L: p_nip  P: NIP
-L: pnip
+  PLA,
+  TAY,
+  PLA,
+  TAX,
   PLA,
   PLA,
-  next JMP,
+  TXA,
+  wpush JMP,
 
 
 \ 1 главните
@@ -154,13 +182,9 @@ L: p_xcont  P: ;CONT     \ (зацикля до ; / ;CONT - лява скоба  ; - дясна скоба)
 ALIGN2
 L: p_popx  P: POP;
   rpop JSR,              \ A:Y = върхът на R
-  TAX,
-  tos 1 + LDA,
   PHA,
-  tos LDA,
+  TYA,
   PHA,
-  tos STY,
-  tos 1 + STX,
 
 ALIGN2
 L: p_ret  P: (X
@@ -170,19 +194,20 @@ L: pret                  \ ip = снетия връх на R
   getw JMP,
 
 ALIGN2
-L: p_ifq  P: (IF?
-  tos 1 + LDA,
-  ch STA,
-  tos LDA,
+L: p_ifq  P: (IF?        \ не маха върха
+  TSX,
+  INX,
+  $100 ,X LDA,
+  $101 ,X ORA,
   _if BCS,
 
 ALIGN2
 L: p_if  P: (IF
-  TSX,
-  dodrop JSR,
-  TXS,
+  PLA,
+  len STA,
+  PLA,
+  len ORA,
 L: _if
-  ch ORA,
   pskip BNE,             \ не е 0 -> прескача адреса
 
 ALIGN2
@@ -199,14 +224,49 @@ L: _none2
 
 ALIGN2
 L: p_ifm  P: (IF-
-  tos LDA,
+  TSX,
+  INX,
+  $100 ,X LDA,
   ifm_1 BNE,
-  tos 1 + DEC,
+  $101 ,X DEC,
 L: ifm_1
-  tos DEC,
+  $100 ,X DEC,
+
+ALIGN2
 L: p_mif  P: (-IF
-  tos 1 + LDA,
+  TSX,
+  INX,
+  $101 ,X LDA,
   pjump BPL,
+  pskip BMI,
+
+ALIGN2
+L: p_of  P: (OF          \ ( x y -- x | )  равни: маха ги и продължава;  иначе маха само y и скача
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+  TSX,
+  INX,
+  $100 ,X LDA,
+  len CMP,
+  pjump BNE,
+  $101 ,X LDA,
+  len 1 + CMP,
+  pjump BNE,
+  sq_1 BEQ,
+
+ALIGN2
+L: p_skipq  P: ?SKIP     \ TOP <> 0 -> нищо;  0 -> DROP и прескача
+  TSX,
+  INX,
+  $100 ,X LDA,
+  $101 ,X ORA,
+  sq_1 BEQ,
+  getw JMP,
+L: sq_1
+  PLA,
+  PLA,
 
 ALIGN2
 L: p_skip  P: SKIP
@@ -229,14 +289,21 @@ L: p_next  P: (NEXT      \ броячът (върхът на R) -1; >= 0 -> скача  decr
 
 ALIGN2
 L: p_qdup  P: ?DUP
-  tos 1 + LDA,
-  tos ORA,
+  TSX,
+  INX,
+  $100 ,X LDA,
+  $101 ,X ORA,
   _none2 BEQ,
+
 ALIGN2
 L: p_dup  P: DUP
-  tos LDY,
-  tos 1 + LDA,
-  wpush JMP,
+  TSX,
+  INX,
+  $101 ,X LDA,
+  PHA,
+  $100 ,X LDA,
+  PHA,
+  getw JMP,
 
 ALIGN2
 L: p_dz2  P: (D#2
@@ -258,31 +325,20 @@ L: p_pop  P: POP
 
 ALIGN2
 L: p_push  P: PUSH
-  tos 1 + LDA,
-  tos LDY,
+  PLA,
+  TAY,
+  PLA,
   rpush JSR,
-  pdrop JMP,
+  next JMP,
 
 ALIGN2
 L: p_k  P: K             \ 256-6
-  rsx LDX,
-  251 # CPX,
-  _other_k BCS,
-  5 # LDY,
-  rsx )Y LDA,
-  TAX,
-  DEY,
-  rsx )Y LDA,
-  TAY,
-  wpushxy JMP,
-
-L: _other_k
+  rsx LDX,               \ J с една клетка по-надолу
   INX,
   INX,
-  _k BMI,
+  _j0 BMI,
   128 # LDX,
-L: _k
-  _j0 BCS,
+  _j0 BNE,
 
 ALIGN2
 L: p_j  P: J
@@ -318,11 +374,11 @@ ALIGN2
 L: p_rstp  P: !R+
   rsx LDX,
 L: _stp
-  tos LDA,
+  PLA,
   stat JSR,
-  tos 1 + LDA,
+  PLA,
   stat JSR,
-  pdrop JMP,
+  getw JMP,
 
 ALIGN2
 L: p_astp  P: !A+
@@ -345,85 +401,101 @@ L: p_xa  P: XA
 ALIGN2
 L: n_astr  N: ("SKIP     \ ;"
 p_j 1 + , p_retcode 1 + ,
-  tos # LDX,
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+  len # LDX,
   ldat JSR,
   SEC,
-  tos ADC,
+  len ADC,
   254 # AND,
-  tos STA,
-  as_1 BCC,
+  len STA,
+  xr_1 BCC,
   1 ,X INC,
-L: as_1
+  xr_1 BCS,
 
 ALIGN2
 L: p_xr  P: XR
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+L: xr_1                  \ len <-> върхът на R, старият става връх
   rsx LDX,
-  tos LDY,
-  0 ,X LDA,
-  tos STA,
-  0 ,X STY,
-  tos 1 + LDY,
   1 ,X LDA,
-  tos 1 + STA,
-  1 ,X STY,
+  PHA,
+  0 ,X LDA,
+  PHA,
+  len LDA,
+  0 ,X STA,
+  len 1 + LDA,
+  1 ,X STA,
   next JMP,
 
 ALIGN2
-L: p_plavg  P: +2/
+L: p_plavg  P: +2/       \ ( a b -- a+b среда )
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
   CLC,
   TSX,
   INX,
-  tos LDA,
+  len LDA,
   $100 ,X ADC,
   $100 ,X STA,
-  tos STA,
-  tos 1 + LDA,
+  TAY,
+  len 1 + LDA,
   $101 ,X ADC,
   $101 ,X STA,
   A ROR,
-  tos 1 + STA,
-  tos ROR,
+  PHA,
+  TYA,
+  A ROR,
+  PHA,
   next JMP,
 
 L: sd_lp                 \ divide loop
   $100 ,X ASL,           \ NXT_LO
   $101 ,X ROL,           \ NXT_HI
-  tos ROL,               \ TOP_LO
-  tos 1 + ROL,           \ TOP_HI    (C = bit shifted out)
+  len ROL,               \ TOP_LO
+  len 1 + ROL,           \ TOP_HI    (C = bit shifted out)
   sd_sub BCS,
-  tos 1 + LDA,
+  len 1 + LDA,
   ar 1 + CMP,
   sd_next BCC,           \ TOP < AREG
   sd_sub BNE,
-  tos LDA,
+  len LDA,
   ar CMP,
   sd_next BCC,
 L: sd_sub
   SEC,
-  tos LDA,
+  len LDA,
   ar SBC,
-  tos STA,
-  tos 1 + LDA,
+  len STA,
+  len 1 + LDA,
   ar 1 + SBC,
-  tos 1 + STA,
+  len 1 + STA,
   $100 ,X INC,           \ quotient bit
 L: sd_next
   DEY,
   sd_lp BNE,
-  next JMP,
+  pushlen JMP,
 
 ALIGN2
 L: p_sdiv  P: -/
   CLC,
 ALIGN2                   \ adding a nop
 L: p_pmul  P: +*         \ ( u 0 n -- ud ) A = множителят;  -/ ( ud n -- частно остатък ) A = делителят
-  tos LDA,
+  PLA,
   31 # AND,
   TAY,
   PLA,
-  tos STA,
   PLA,
-  tos 1 + STA,
+  len STA,
+  PLA,
+  len 1 + STA,
   TYA,                   \ C не се променя
   _done BEQ,             \ count 0 = no-op
   TSX,
@@ -435,33 +507,36 @@ L: pm_lp
   A LSR,                 \ C = multiplier bit 0
   pm_shift BCC,
   CLC,
-  tos LDA,
+  len LDA,
   ar ADC,
-  tos STA,
-  tos 1 + LDA,
+  len STA,
+  len 1 + LDA,
   ar 1 + ADC,
-  tos 1 + STA,
+  len 1 + STA,
 L: pm_shift
-  tos 1 + ROR,           \ 32-bit TOP:NXT shifted right, carry in at tos
-  tos ROR,
+  len 1 + ROR,           \ 32-bit TOP:NXT shifted right, carry in at len
+  len ROR,
   $101 ,X ROR,
   $100 ,X ROR,
   DEY,
   pm_lp BNE,
 L: _done
-  next JMP,
+  pushlen JMP,
 
 ALIGN2
 L: p_nand  P: NAND
   PLA,
-  tos AND,
-  $FF # EOR,
-  tos STA,
+  len STA,
   PLA,
-  tos 1 + AND,
+  len 1 + STA,
+  PLA,
+  len AND,
   $FF # EOR,
-  tos 1 + STA,
-  getw JMP,
+  TAY,
+  PLA,
+  len 1 + AND,
+  $FF # EOR,
+  wpush JMP,
 
 
 \ 2 математика
@@ -469,25 +544,33 @@ L: p_nand  P: NAND
 
 ALIGN2
 L: p_hwb  P: HW>B
-  tos 1 + LDY,
-  0 # LDX,
-  topstor JMP,
+  PLA,
+  PLA,
+  wpush0a JMP,
 
 ALIGN2
 L: p_wbb  P: W>BB
-  0 # LDX,
-  tos 1 + LDA,
-  tos 1 + STX,
+  PLA,
+  TAY,
+  PLA,
+  TAX,
+  0 # LDA,
+  PHA,
+  TYA,
+  PHA,
+  TXA,
   wpush0a JMP,
 
 ALIGN2
 L: p_bnn  P: B>NN
-  0 # LDY,
-  tos 1 + STY,
-  tos LDA,
+  PLA,
   TAY,
+  PLA,
+  0 # LDA,
+  PHA,
+  TYA,
   15 # AND,
-  tos STA,
+  PHA,
   TYA,
   A LSR,
   A LSR,
@@ -497,30 +580,48 @@ L: p_bnn  P: B>NN
 
 ALIGN2
 L: p_hl  P: ><
-  tos 1 + LDY,
-  tos LDX,
-  topstor JMP,
+  PLA,
+  TAX,
+  PLA,
+  TAY,
+  TXA,
+  wpush JMP,
 
 ALIGN2
 L: p_2m  P: 2-
-  dect JSR,
-
+  CLC,
 ALIGN2
 L: p_1m  P: 1-
-  dect JSR,
+  TSX,                   \ C = 1 при влизане
+  INX,
+  $100 ,X LDA,
+  1 # SBC,
+  $100 ,X STA,
+  m2_1 BCS,
+
+ALIGN2
+L: p_256m  P: 256-
+  TSX,                   \ при пряко извикване X не е S
+  INX,
+  $101 ,X DEC,
+L: m2_1
   getw JMP,
 
 ALIGN2
 L: p_2mul  P: 2*
-  tos ASL,
-  tos 1 + ROL,
+  TSX,
+  INX,
+  $100 ,X ASL,
+  $101 ,X ROL,
   getw JMP,
 
 ALIGN2
 L: p_zero  P: 0&
+  TSX,
+  INX,
   0 # LDA,
-  tos STA,
-  tos 1 + STA,
+  $100 ,X STA,
+  $101 ,X STA,
   getw JMP,
 
 ALIGN2
@@ -532,34 +633,45 @@ ALIGN2
 L: p_2p  P: 2+
   1 # LDA,
 L: _plus                 \ carry = 1
-  tos ADC,
-  tos STA,
+  TSX,
+  INX,
+  $100 ,X ADC,
+  $100 ,X STA,
   p2_1 BCC,
+
+ALIGN2
 L: p_256p  P: 256+
-  tos 1 + INC,
+  TSX,
+  INX,
+  $101 ,X INC,
 L: p2_1
   getw JMP,
 
 
 ALIGN2
 L: p_2div  P: S2/        \ signed
-  tos 1 + LDA,
+  TSX,
+  INX,
+  $101 ,X LDA,
   128 # CMP,
-  NOP,
 $24 C,
 
 ALIGN2
 L: p_u2div  P: U2/       \ това е предишното 2/
   CLC,
-  tos 1 + ROR,
-  tos ROR,
+  TSX,
+  INX,
+  $101 ,X ROR,
+  $100 ,X ROR,
   getw JMP,
 
 ALIGN2
 L: p_d2div  P: D2/
-  tos 1 + LSR,
-  tos ROR,
   TSX,
+  INX,
+  $101 ,X LSR,
+  $100 ,X ROR,
+  INX,
   INX,
   $101 ,X ROR,
   $100 ,X ROR,
@@ -569,29 +681,103 @@ ALIGN2
 L: p_d2mul  P: D2*
   TSX,
   INX,
+  INX,
+  INX,
   $100 ,X ASL,
   $101 ,X ROL,
-  tos ROL,
-  tos 1 + ROL,
+  DEX,
+  DEX,
+  $100 ,X ROL,
+  $101 ,X ROL,
   getw JMP,
 
 ALIGN2
 L: p_neg  P: NEG
-  dect JSR,              \ -x = NOT (x-1)
+  TSX,                   \ C = 1 при влизане
+  INX,
+  0 # LDA,
+  $100 ,X SBC,
+  $100 ,X STA,
+  0 # LDA,
+  $101 ,X SBC,
+  $101 ,X STA,
+  getw JMP,
+
 ALIGN2
 L: p_not  P: NOT
-  255 # LDA,
-  PHA,
-  PHA,
+  TSX,
+  INX,
+  $100 ,X LDA,
+  $FF # EOR,
+  $100 ,X STA,
+  $101 ,X LDA,
+  $FF # EOR,
+  $101 ,X STA,
+  getw JMP,
+
+ALIGN2
 L: p_neq  P: <>
 L: p_xor  P: XOR
   PLA,
-  tos EOR,
-  tos STA,
+  len STA,
   PLA,
-  tos 1 + EOR,
-  tos 1 + STA,
-  next JMP,
+  len 1 + STA,
+  PLA,
+  len EOR,
+  TAY,
+  PLA,
+  len 1 + EOR,
+  wpush JMP,
+
+ALIGN2
+L: p_add  P: +
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+  CLC,
+  PLA,
+  len ADC,
+  TAY,
+  PLA,
+  len 1 + ADC,
+  wpush JMP,
+
+ALIGN2
+L: p_and  P: AND
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+  PLA,
+  len AND,
+  TAY,
+  PLA,
+  len 1 + AND,
+  wpush JMP,
+
+ALIGN2
+L: p_sub  P: -
+  TSX,
+  do_sub JSR,
+  TXS,
+  ch LDY,
+  wpush JMP,
+
+L: do_sub                \ от 65TOKEN: ( a b ) X = S -> A:ch = a - b, C и V от старшия байт; txs след него маха a и b
+  TXA,
+  TAY,
+  INX,
+  INX,
+  SEC,
+  do_sub1 JSR,
+  ch STA,
+L: do_sub1
+  INX,
+  INY,
+  $100 ,X LDA,
+  $100 ,Y SBC,
+  RTS,
 
 
 \ 3 регистрите
@@ -599,11 +785,11 @@ L: p_xor  P: XOR
 
 ALIGN2
 L: p_ast  P: A!
-  tos LDA,
+  PLA,
   ar STA,
-  tos 1 + LDA,
+  PLA,
   ar 1 + STA,
-  pdrop JMP,
+  getw JMP,
 
 ALIGN2
 L: p_ald  P: A@
@@ -617,14 +803,15 @@ L: p_rpld  P: RP@
 
 ALIGN2
 L: p_rst  P: RP!
-  tos LDA,
+  PLA,
   126 # AND,
   128 # ORA,
   rsx STA,
-  pdrop JMP,
+  PLA,
+  getw JMP,
 
 ALIGN2
-L: p_spld  P: SP@        \ адресът на NOS ($0100 при празен стек, кръгов)
+L: p_spld  P: SP@        \ адресът на върха преди SP@ ($0100 при празен стек, кръгов)
   TSX,
   INX,
   TXA,
@@ -633,13 +820,13 @@ L: p_spld  P: SP@        \ адресът на NOS ($0100 при празен стек, кръгов)
   wpush JMP,
 
 ALIGN2
-L: p_dst  P: SP!
-  tos LDA,
+L: p_dst  P: SP!         \ SP@ SP! не променя стека
+  PLA,
   254 # AND,
   TAX,
   DEX,
   TXS,
-  pdrop JMP,
+  getw JMP,
 
 
 \ 4 стекът
@@ -649,25 +836,45 @@ ALIGN2
 L: p_over  P: OVER
   TSX,
   INX,
-  $100 ,X LDY,
+  INX,
+  INX,
   $101 ,X LDA,
-  wpush JMP,
+  PHA,
+  $100 ,X LDA,
+  PHA,
+  getw JMP,
 
 ALIGN2
 L: p_rdrop  P: RDROP
   rpop JSR,
+L: _none
   next JMP,
 
 ALIGN2
-L: p_mrot  P: -ROT
+L: p_rot  P: ROT         \ ( a b c -- b c a )
   TSX,
-  _mrot JSR,
+  TXA,
+  TAY,
+  _swap JSR,             \ a c b
+  TSX,
+  TXA,
+  TAY,
+  _mrot JSR,             \ b c a
+  next JMP,
+
+ALIGN2
+L: p_mrot  P: -ROT       \ ( a b c -- c a b )
+  TSX,
+  TXA,
+  TAY,
+  _mrot JSR,             \ c b a
 
 ALIGN2
 L: p_swap  P: SWAP
   TSX,
+  TXA,
+  TAY,
   _swap JSR,
-L: _none
   next JMP,
 
 
@@ -676,36 +883,35 @@ L: _none
 
 ALIGN2
 L: p_zeqx  P: 0=;
-  tos LDA,
-  tos 1 + ORA,
+  TSX,
+  INX,
+  $100 ,X LDA,
+  $101 ,X ORA,
   _none BNE,             \ пропада в p_dropx  при top=0
 
 ALIGN2
 L: p_dropx  P: DROP;
   PLA,
-  tos STA,
   PLA,
-  tos 1 + STA,
   pret JMP,
 
 ALIGN2
 L: p_1px  P: 1+;
-  tos INC,
+  TSX,
+  INX,
+  $100 ,X INC,
   px_1 BNE,
-  tos 1 + INC,
+  $101 ,X INC,
 L: px_1
   pret JMP,
 
 
 ALIGN2
 L: p_pushx  P: PUSH;     \ IP = TOP
-  tos 1 + LDA,
+  PLA,
+  TAY,
+  PLA,
   ip 1 + STA,
-  tos LDY,
-  PLA,
-  tos STA,
-  PLA,
-  tos 1 + STA,
   getw JMP,
 
 ALIGN2
@@ -721,18 +927,8 @@ L: p_rdropx  P: RDROP;
   pret JMP,
 
 ALIGN2
-L: calnxt
-  PLA,
-  TAY,
-  PLA,
-  retay JSR,
 L: p_nop  P: NOP
-  next JMP,
-L: retay
-  PHA,
-  TYA,
-  PHA,
-  RTS,
+  getw JMP,
 
 ALIGN2
 L: p_ex  P: EX           \ IP <-> върхът на R
@@ -750,27 +946,11 @@ L: p_ex  P: EX           \ IP <-> върхът на R
 
 ALIGN2
 L: p_for  P: (FOR        \ ( n -- ) R: n; скача на NEXT
-  tos LDY,
-  tos 1 + LDA,
+  PLA,
+  TAY,
+  PLA,
   rpush JSR,
-  PLA,
-  tos STA,
-  PLA,
-  tos 1 + STA,
   pjump JMP,
-
-ALIGN2
-L: p_skipq  P: ?SKIP     \ TOP <> 0 -> нищо;  0 -> DROP и прескача
-  tos LDA,
-  tos 1 + ORA,
-  sq_1 BEQ,
-  getw JMP,
-L: sq_1
-  PLA,
-  tos STA,
-  PLA,
-  tos 1 + STA,
-  pskip JMP,
 
 
 \ 6 логика
@@ -778,33 +958,58 @@ L: sq_1
 
 ALIGN2
 L: p_0less  P: 0<
-  tos 1 + LDA,
+  PLA,
+  PLA,
   A ASL,
-L: carry_f               \ C = 1 -> TOP = -1, иначе 0
+L: carry_f               \ C = 1 -> връх = -1, иначе 0
   0 # LDA,
   0 # SBC,
   $FF # EOR,
-  tos STA,
-  tos 1 + STA,
-  next JMP,
+  TAY,
+  wpush JMP,
+
+ALIGN2
+L: p_less  P: <          \ ( a b -- f ) със знак, вярно и при препълване
+  TSX,
+  do_sub JSR,
+  TXS,
+  le_1 BVC,              \ txs не пипа флаговете
+  $80 # EOR,             \ препълване: знакът е обърнат
+L: le_1
+  A ASL,
+  carry_f JMP,
+
+ALIGN2
+L: p_equ  P: =
+  TSX,
+  do_sub JSR,
+  TXS,
+  ch ORA,
+  1 # CMP,               \ C = 1, ако не е 0
+  carry_nf JMP,
 
 ALIGN2
 L: p_uless  P: U<
   PLA,
-  tos CMP,
+  len STA,
   PLA,
-  tos 1 + SBC,
+  len 1 + STA,
+  PLA,
+  len CMP,
+  PLA,
+  len 1 + SBC,
 L: carry_nf
   0 # LDA,
   0 # SBC,               \ C = 0 (по-малко) -> $FF
-  tos STA,
-  tos 1 + STA,
-  next JMP,
+  TAY,
+  wpush JMP,
 
 ALIGN2
 L: p_zeq  P: 0=
-  tos LDA,
-  tos 1 + ORA,
+  PLA,
+  len STA,
+  PLA,
+  len ORA,
   1 # CMP,               \ C = 1, ако не е 0
   carry_nf JMP,
 
@@ -812,9 +1017,12 @@ L: p_zeq  P: 0=
 \ 7 паметта
 
 
-L: pop3                  \ tos -> cnt, b -> t2, a -> t1  (за CMOVE и S=)
+L: pop3                  \ връх -> len, b -> t2, a -> t1  (за (CMOVE, MPUSH и S=)
   TSX,
   getmthd JSR,
+  nipay JSR,
+  len STY,
+  len 1 + STA,
   nipay JSR,
   t2 STY,
   t2 1 + STA,
@@ -822,7 +1030,7 @@ L: pop3                  \ tos -> cnt, b -> t2, a -> t1  (за CMOVE и S=)
   t1 STY,
   t1 1 + STA,
   TXS,
-  tos 1 + LDX,           \ брой страници (за dec / bne)
+  len 1 + LDX,           \ брой страници (за dec / bne)
   0 # LDY,
   jmpa JMP,
 
@@ -830,19 +1038,19 @@ ALIGN2
 L: p_cmove  P: (CMOVE    \ ( от към n -- )
   pop3 JSR,
   TXA,
-  tos ORA,
+  len ORA,
   cm_end BEQ,
-  tos LDA,
+  len LDA,
   cm_lpz2 BEQ,           \ y = 0
 L: cm_lpz
   t1 # LDX,
   ldat JSR,
   t2 # LDX,
   stat JSR,
-  tos DEC,
+  len DEC,
   cm_lpz BNE,
 L: cm_lpz2
-  tos 1 + LDX,
+  len 1 + LDX,
   cm_end BEQ,
 L: cm_lp
   t1 )Y LDA,
@@ -860,9 +1068,9 @@ ALIGN2
 L: p_seq  P: S=          \ ( a1 a2 n -- n' | 0 )  n' = оставащите байтове от първата разлика
   pop3 JSR,
   TXA,
-  tos ORA,
+  len ORA,
   sq_end BEQ,
-  tos LDA,
+  len LDA,
   sq_lpz2 BEQ,           \ y = 0
 L: sq_lpz
   t1 )Y LDA,
@@ -872,10 +1080,10 @@ L: sq_lpz
   inrz JSR,
   t2 # LDX,
   inrz JSR,
-  tos DEC,
+  len DEC,
   sq_lpz BNE,
 L: sq_lpz2
-  tos 1 + LDX,
+  len 1 + LDX,
   sq_end BEQ,
 L: sq_lp
   t1 )Y LDA,
@@ -885,36 +1093,36 @@ L: sq_lp
   sq_lp BNE,
   t1 1 + INC,
   t2 1 + INC,
-  tos 1 + DEC,
+  len 1 + DEC,
   sq_lp BNE,
 L: sq_end
-  next JMP,
+  pushlen JMP,
 L: sq_no
   TYA,
   sq_end BEQ,
-  tos 1 + DEC,           \ n' = 256*страници - y
+  len 1 + DEC,           \ n' = 256*страници - y
   255 # EOR,
   TAY,
   INY,
-  tos STY,
+  len STY,
   sq_end BNE,
 
 ALIGN2
 L: p_mpush  P: MPUSH     \ ( от към n -- към-n ): копира n байта под „към“
   pop3 JSR,
   TXA,
-  tos ORA,
+  len ORA,
   mp_end BEQ,
   TXA,
   CLC,
   t1 1 + ADC,
   t1 1 + STA,            \ t1 = от + 256*страници
-  tos LDY,
+  len LDY,
   mp_pg BEQ,
   INX,
   SEC,
   t2 LDA,
-  tos SBC,
+  len SBC,
   t2 STA,
   mp_2 BCS,
   t2 1 + DEC,
@@ -931,131 +1139,131 @@ L: mp_2
   mp_2 BNE,
   DEX,
   mp_pg BNE,
-L: mp_end
-  t2 LDA,
-  tos STA,
+L: mp_end                \ връх = t2
+  t2 LDY,
   t2 1 + LDA,
-  tos 1 + STA,
-  next JMP,
+  wpush JMP,
 
 ALIGN2
 L: p_psto  P: +!
   PLA,
-  ch STA,
+  len STA,
   PLA,
-  TAX,
-  ch LDA,
-
-L: pinc
+  len 1 + STA,
   CLC,
   0 # LDY,
-  tos )Y ADC,
-  tos )Y STA,
+  PLA,
+  len )Y ADC,
+  len )Y STA,
   INY,
-  TXA,
-  tos )Y ADC,
-  tos )Y STA,
-  pdrop JMP,
+  PLA,
+  len )Y ADC,
+  len )Y STA,
+  next JMP,
 
 ALIGN2
-L: p_inc  P: ++
-  1 # LDX,
-  TXA,
-  DEX,
-  pinc BEQ,
+L: n_swapst  N: swap!    \ ( адрес w -- ) и излиза
+p_swap 1 + , p_retcode 1 + ,
 
 ALIGN2
-L: p_dec  P: --
-  255 # LDX,
-  TXA,
-  pinc BNE,
+L: p_st  P: !
+  CLC,
+
+ALIGN2
+L: p_cst  P: C!
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+  0 # LDY,
+  PLA,
+  len )Y STA,
+  PLA,
+  _cst BCS,
+  INY,
+  len )Y STA,
+L: _cst
+  next JMP,
+
+
+
+ALIGN2
+L: p_castp  P: C!A+
+  ar # LDX,
+  _crstp BNE,
 
 ALIGN2
 L: p_crstp  P: C!R+
   rsx LDX,
-  tos LDA,
+L: _crstp
+  PLA,
   stat JSR,
-  pdrop JMP,
+  PLA,
+  getw JMP,
 
 ALIGN2
 L: p_popstx  P: POP!;    \ [снетия връх на R] = TOP, DROP, излиза
   rpop JSR,
-L: _popstx
   t1 1 + STA,
   t1 STY,
   0 # LDY,
-  tos LDA,
+  PLA,
   t1 )Y STA,
   INY,
-  tos 1 + LDA,
+  PLA,
   t1 )Y STA,
-  p_dropx JMP,
+  pret JMP,
 
-ALIGN2
-L: n_swapst  N: swap!
-p_asm 1 + ,
-  PLA,
-  TAY,
-  PLA,
-  _popstx JMP,
-
-ALIGN2                   \ _ldat  p_nop
-L: p_ld  P: @
-\ jsr   CALNXT
-  next 1 - HI # LDA,
-  PHA,
-  next 1 - LO # LDA,
-  PHA,
-L: _ldat
-  0 # LDY,
-  tos )Y LDA,
-  TAX,
-  INY,
-  tos )Y LDA,
-  tos 1 + STA,
-  tos STX,
-  RTS,
-
-ALIGN2
-L: p_cld  P: C@
-  0 # LDY,
-  tos )Y LDA,
-  tos STA,
-  tos 1 + STY,
-  next JMP,
 
 ALIGN2
 L: p_ldsta  P: @!A
-  0 # LDY,
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+  1 # LDY,
   ar )Y LDA,
   PHA,
-  tos LDA,
+  len 1 + LDA,
   ar )Y STA,
-  PLA,
-  tos STA,
-  INY,
+  DEY,
   ar )Y LDA,
   PHA,
-  tos 1 + LDA,
+  len LDA,
   ar )Y STA,
-  PLA,
-  tos 1 + STA,
   next JMP,
 
 ALIGN2
 L: p_wstr  P: STR        \ ( a -- a+2 [a] )
-  tos # LDX,
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+  len # LDX,
   ldd JSR,
+L: str_1                 \ ( -- len A:Y )
+  TAX,
+  len 1 + LDA,
+  PHA,
+  len LDA,
+  PHA,
+  TXA,
   wpush JMP,
 
 ALIGN2
 L: p_cstr  P: CSTR       \ ( a -- a+1 c )
-  tos # LDX,
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+  len # LDX,
   ldat JSR,
-  wpush0a JMP,
+  TAY,
+  0 # LDA,
+  str_1 BEQ,
 
 
-\ 8 примитивите на компилатора  (IP = ip+1:Y сочи клетката след командата)
+\ 8 изпълнявани от компилатора  (IP = ip+1:Y сочи клетката след командата)
 
 
 ALIGN2
@@ -1067,7 +1275,7 @@ L: p_rhook  P: (#>R      \ RHOOK
 ALIGN2
 L: p_lit  P: (#          \ литерал
   _lit JSR,
-  wpushxy JMP,
+  wpush JMP,
 
 ALIGN2
 L: p_var3  P: (V3
@@ -1081,26 +1289,20 @@ L: v3_1
 
 ALIGN2
 L: p_var  P: (V1         \ TOP = IP, излиза
-  tos 1 + LDA,
-  PHA,
-  tos LDA,
-  PHA,
-  tos STY,
   ip 1 + LDA,
-  tos 1 + STA,
+  PHA,
+  TYA,
+  PHA,
   pret JMP,
 
 ALIGN2
 L: p_cons  P: (@;        \ TOP = [IP], излиза  ldd
-  tos 1 + LDA,
-  PHA,
-  tos LDA,
-  PHA,
-  ip )Y LDA,
-  tos STA,
   INY,
   ip )Y LDA,
-  tos 1 + STA,
+  PHA,
+  DEY,
+  ip )Y LDA,
+  PHA,
   pret JMP,
 
 ALIGN2
@@ -1136,32 +1338,37 @@ L: p_setvar  P: (V!;     \ [IP+2] = TOP, DROP, излиза dropx
   ip 1 + LDA,
   t1 1 + STA,
   2 # LDY,
-  tos LDA,
+  PLA,
   t1 )Y STA,
   INY,
-  tos 1 + LDA,
+  PLA,
   t1 )Y STA,
-  p_dropx JMP,
+  pret JMP,
 
 ALIGN2
-L: n_pars  N: (PARS      \ ( знак край остатък -- начало дължина остатък' )
-p_dup 1 + , p_retcode 1 + ,
-  TSX,                   \ $101,x = край, $103,x = знак
-  do_sub JSR,
-  t1 1 + STA,
-  ch LDA,
-  t1 STA,                \ t1 = край - остатък
-  nipay JSR,
-  ch STY,                \ знакът
-  TXS,                   \ tos = остатък
+L: p_pars  P: (PARS      \ ( знак край остатък -- начало дължина остатък' )
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
+  SEC,
+  PLA,
+  len SBC,
+  t1 STA,
+  PLA,
+  len 1 + SBC,
+  t1 1 + STA,            \ t1 = край - остатък
+  PLA,
+  ch STA,                \ знакът
+  PLA,
 
   0 # LDY,
   ch LDA,
   32 # CMP,
   pa_tok BNE,
 L: pa_sp                 \ интервал: прескача водещите
-  tos LDA,
-  tos 1 + ORA,
+  len LDA,
+  len 1 + ORA,
   pa_tok BEQ,
   t1 )Y LDA,
   32 # CMP,
@@ -1174,8 +1381,8 @@ L: pa_tok
   t1 LDA,
   PHA,
 L: pa_lp
-  tos LDA,
-  tos 1 + ORA,
+  len LDA,
+  len 1 + ORA,
   pa_end BEQ,
   t1 )Y LDA,
   ch CMP,
@@ -1185,8 +1392,8 @@ L: pa_lp
 L: pa_del                \ разделителят: преминава го в остатъка
   dect JSR,
 L: pa_end
-  TSX,
-  INX,                   \ $100,x = началото
+  TSX,                   \ $101,x = началото
+  INX,
   SEC,
   t1 LDA,
   $100 ,X SBC,
@@ -1196,53 +1403,84 @@ L: pa_end
   PHA,                   \ дължина
   TYA,
   PHA,
-\ sta   tos+1         ; остатък'
-  next JMP,
+  pushlen JMP,           \ остатък'
 
 ALIGN2
 L: p_tary  P: (TARY      \ TOP = IP + 10*TOP, излиза
-  tos ASL,
-  tos 1 + ROL,
+  TSX,
+  INX,
+  $100 ,X ASL,
+  $101 ,X ROL,
+
+ALIGN2
 L: p_5ary  P: (5ARY      \ TOP = IP + 5*TOP, излиза
-  addind JSR,
+  TSX,                   \ ip += връх, после + 4*връх
+  INX,
+  CLC,
+  $100 ,X LDA,
+  ipy ADC,
+  ipy STA,
+  $101 ,X LDA,
+  ip 1 + ADC,
+  ip 1 + STA,
+
 ALIGN2
 L: p_lary  P: (LARY      \ TOP = IP + 4*TOP, излиза
-  tos ASL,
-  tos 1 + ROL,
+  TSX,
+  INX,
+  $100 ,X ASL,
+  $101 ,X ROL,
+
+ALIGN2
 L: p_wary  P: (WARY      \ TOP = IP + 2*TOP, излиза
-  tos ASL,
-  tos 1 + ROL,
+  TSX,
+  INX,
+  $100 ,X ASL,
+  $101 ,X ROL,
+
+ALIGN2
 L: p_bary  P: (BARY      \ TOP = IP + TOP, излиза
-  addind JSR,
-  tos STY,
-  tos 1 + STA,
+  CLC,
+  PLA,
+  ipy ADC,
+  TAY,
+  PLA,
+  ip 1 + ADC,
+  PHA,
+  TYA,
+  PHA,
   pret JMP,
 
 ALIGN2
 L: p_plsx  P: (@+;
   CLC,
-  tos LDA,
+  PLA,
   ip )Y ADC,
-  tos STA,
+  TAX,
   INY,
-  tos 1 + LDA,
+  PLA,
   ip )Y ADC,
-  tos 1 + STA,
+  PHA,
+  TXA,
+  PHA,
   pret JMP,
 
 ALIGN2
 L: p_andx  P: (@&;
-  tos LDA,
+  PLA,
   ip )Y AND,
-  tos STA,
+  TAX,
   INY,
-  tos 1 + LDA,
+  PLA,
   ip )Y AND,
-  tos 1 + STA,
+  PHA,
+  TXA,
+  PHA,
   pret JMP,
 
 
-\ 9 специалните
+\ 9 управляващи
+
 
 ALIGN2
 L: p_abort  P: ABORT     \ празен стек с данни, после QUIT
@@ -1263,7 +1501,7 @@ L: p_quit  P: QUIT       \ празен R стек, IP = нишката от quitv
   getw JMP,
 
 
-\ 10 локални променливи (local.f): рамка в локалния стек, отгоре надолу
+\ 16 локални променливи (local.f): рамка в локалния стек, отгоре надолу
 \ ret_adr  old_lp  p1 p2 .. pn  l1 l2 .. lm  [LALLOT ...]      lp = adr(old_lp) - 256, k-тото име е на (lp),256-2k
 \ в R на мястото на адреса за връщане остава unpar: всички изходи минават през него
 
@@ -1372,15 +1610,11 @@ L: pr_3
   t1 LDY,
   pr_5 BEQ,
 L: pr_4                  \ параметрите от стека, последният е най-долу
-  tos LDA,
+  PLA,
   lp )Y STA,
   INY,
-  tos 1 + LDA,
+  PLA,
   lp )Y STA,
-  PLA,
-  tos STA,
-  PLA,
-  tos 1 + STA,
   INY,
   pr_4 BNE,
 L: pr_5
@@ -1388,19 +1622,21 @@ L: pr_5
 
 ALIGN2
 L: p_lallot  P: LALLOT   \ ( n -- адрес ) n байта в локалния стек, до края на функцията
+  PLA,
+  len STA,
+  PLA,
+  len 1 + STA,
   ls LDA,                \ C = 1 при влизане
-  tos SBC,
+  len SBC,
   TAY,
   ls 1 + LDA,
-  tos 1 + SBC,
+  len 1 + SBC,
   lsful_ BCC,
   lsbot # CMP,
   lsful_ BCC,
   ls STY,
   ls 1 + STA,
-  tos STY,
-  tos 1 + STA,
-  next JMP,
+  wpush JMP,
 L: lsful_
   lsful JMP,
 
@@ -1413,10 +1649,14 @@ L: p_lq1  P: LQ1
 $4C C,
 lqc ,
 0 C,
-$B0 C, 2 C, $B0 C, 0 C, $4C C,
+$B0 C, 2 C, $B0 C, 0 C,
+L: p_lq2  P: LQ2
+$4C C,
 lqc ,
 0 C,
-$B0 C, 2 C, $B0 C, 0 C, $4C C,
+$B0 C, 2 C, $B0 C, 0 C,
+L: p_lq3  P: LQ3
+$4C C,
 lqc ,
 0 C,
 $B0 C, 2 C, $B0 C, 0 C, $4C C,
@@ -1467,39 +1707,47 @@ L: lqc                   \ C = 1 при влизане;  w - lq = 8k+4 чете, 8k+2 записва,
   TAY,                   \ четене: 254-2k, иначе 255-2k
   lq_st BCS,
   A LSR,
-  tos 1 + LDA,
-  PHA,
-  tos LDA,
-  PHA,
   lq_ad BCS,
   lp )Y LDA,
-  tos STA,
+  TAX,
   INY,
   lp )Y LDA,
-  tos 1 + STA,
-  next JMP,
+  wpushax JMP,
 L: lq_st
   DEY,
-  tos LDA,
+  PLA,
   lp )Y STA,
   INY,
-  tos 1 + LDA,
+  PLA,
   lp )Y STA,
-  pdrop JMP,
+  next JMP,
 L: lq_ad
   DEY,
   TYA,
   CLC,
   lp ADC,
-  tos STA,
+  TAY,
   lp 1 + LDA,
   0 # ADC,
-  tos 1 + STA,
-  next JMP,
+  wpush JMP,
 
 
 \ 11 търсене
 
+
+ALIGN2
+L: n_digs  N: DIGS       \ ( -- адрес ) цифрите: стойността е номерът на знака, основите са до 128
+p_var 1 + ,
+$30 C, $31 C, $32 C, $33 C, $34 C, $35 C, $36 C, $37 C, $38 C, $39 C, \ 0-9 = 0-9
+$41 C, $42 C, $43 C, $44 C, $45 C, $46 C, $47 C, $48 C, $49 C, $4A C, $4B C, $4C C, $4D C, $4E C, $4F C, $50 C, \ A-Z = 10-35
+$51 C, $52 C, $53 C, $54 C, $55 C, $56 C, $57 C, $58 C, $59 C, $5A C,
+$61 C, $62 C, $63 C, $64 C, $65 C, $66 C, $67 C, $68 C, $69 C, $6A C, $6B C, $6C C, $6D C, $6E C, $6F C, $70 C, \ a-z = 36-61
+$71 C, $72 C, $73 C, $74 C, $75 C, $76 C, $77 C, $78 C, $79 C, $7A C,
+$C0 C, $C1 C, $C2 C, $C3 C, $C4 C, $C5 C, $C6 C, $C7 C, $C8 C, $C9 C, $CA C, $CB C, $CC C, $CD C, $CE C, $CF C, \ А-Я (cp1251) = 62-93
+$D0 C, $D1 C, $D2 C, $D3 C, $D4 C, $D5 C, $D6 C, $D7 C, $D8 C, $D9 C, $DA C, $DB C, $DC C, $DD C, $DE C, $DF C,
+$E0 C, $E1 C, $E2 C, $E3 C, $E4 C, $E5 C, $E6 C, $E7 C, $E8 C, $E9 C, $EA C, $EB C, $EC C, $ED C, $EE C, $EF C, \ а-я = 94-125
+$F0 C, $F1 C, $F2 C, $F3 C, $F4 C, $F5 C, $F6 C, $F7 C, $F8 C, $F9 C, $FA C, $FB C, $FC C, $FD C, $FE C, $FF C,
+$26 C, $2A C,            \ & * = 126-127
 
 ALIGN2
 L: p_bscan  P: BSCAN     \ ( адрес n байт -- номер|-1 )
@@ -1509,15 +1757,14 @@ L: p_bscan  P: BSCAN     \ ( адрес n байт -- номер|-1 )
   RTS,
 
 L: _scan_ini
-  tos LDA,
-  t3 STA,
-  tos 1 + LDA,
-  t3 1 + STA,
-  0 # LDA,
-  tos STA,
-  tos 1 + STA,
   TSX,
   getmthd JSR,           \ metod
+  nipay JSR,
+  t3 STY,
+  t3 1 + STA,            \ t3 = търсеното
+  0 # LDA,
+  len STA,               \ номерът
+  len 1 + STA,
   nipay JSR,
   t2 STY,
   t2 1 + STA,            \ t2 = n
@@ -1539,9 +1786,9 @@ L: _ws1
   RTS,
 
 L: ws_n                  \ t1 вече е преместен от метода
-  tos INC,
+  len INC,
   ws_3 BNE,
-  tos 1 + INC,
+  len 1 + INC,
 L: ws_3
   t2 LDA,
   ws_4 BNE,
@@ -1557,20 +1804,22 @@ L: ws_l
   bs_ok BEQ,
 L: bs_no
   $FF # LDA,
-  tos STA,
-  tos 1 + STA,
+  len STA,
+  len 1 + STA,
 L: bs_ok
-  next JMP,
+  pushlen JMP,
 
 
 \ 12 вход и изход (BIOS на host.py вместо BIOS / DOS на PC)
 
 ALIGN2
 L: p_be  P: BE           \ ( знак -- )
-  tos LDY,
+  PLA,
+  TAY,
+  PLA,
   0 # LDA,
   $F000 JSR,
-  pdrop JMP,
+  next JMP,
 
 ALIGN2
 L: p_bk  P: BK           \ ( -- знак )
@@ -1578,35 +1827,56 @@ L: p_bk  P: BK           \ ( -- знак )
   wpush0y JMP,
 
 ALIGN2
-L: p_incl  P: (INCL      \ ( брой+име -- 0 | 1 )
-  tos LDY,
-  tos 1 + LDA,
+L: p_incl  P: (INCL      \ ( брой+име -- 0 | 1 )   BIOS в block.f и egga.f копира тези 10 байта
+  PLA,
+  TAY,
+  PLA,
   $F008 JSR,
-  tos STY,
-  tos 1 + STA,
-  next JMP,
+  wpush JMP,
 
 ALIGN2
 L: p_bacc  P: (BACC      \ ( буфер -- дължина | -1 )  буфер = [MAX:1][LEN:1][DATA: до 254]
-  tos LDY,
-  tos 1 + LDA,
+  PLA,
+  TAY,
+  PLA,
   $F00C JSR,
-  tos STY,
-  tos 1 + STA,
-  next JMP,
+  wpush JMP,
 
 
 \ 15 речникът: вход [xt][брояч][дължина][знаци], расте надолу; край = дължина 0
 
 
-L: _fnd_ini
-  TSX,                   \ $101,x = NOS (X не се променя до края)
+L: _fnd_ini              \ C = 0: FNDC FNDN - търсене при компилиране, само то се брои
+  dn LDA,
+  fi_1 BCC,
+  0 # LDA,               \ FND WFND: стъпка 0
+L: fi_1
+  t3 STA,
+  TSX,
   getmthd JSR,           \ metod
+  nipay JSR,
+  len STY,
+  len 1 + STA,           \ len = входът
   nipay JSR,
   TXS,
   t2 STY,
   t2 1 + STA,            \ t2 = името (целта)
-  fd_lp JMP,
+  fd_lp JMP,             \ C = 0: най-новата дума се подминава
+
+ALIGN2
+L: p_fndc  P: FNDC       \ ( брой+име речник -- вход 1 | брой+име 0 )  търси ИМЕ` без най-новата дума
+  CLC,
+  _fnd_ini JSR,
+  SEC,
+  1 # SBC,               \ дължината без `
+  t2 )Y CMP,
+  fd_r BNE,
+  ch LDY,                \ и ` се сравнява: WORD го слага след думата
+  fd_c BNE,
+
+ALIGN2
+L: p_fndn  P: FNDN       \ ( брой+име речник -- вход 1 | брой+име 0 )  като FND, но без най-новата дума
+  CLC,
 
 ALIGN2
 L: p_fnd  P: FND         \ ( брой+име речник -- вход 1 | брой+име 0 )
@@ -1623,44 +1893,47 @@ L: fd_c
 L: fd_r
   RTS,
 
-L: fd_nx
-  SEC,
-  t1 LDA,
-  t1 1 + LDX,
-  ch ADC,
-  tos STA,
-  fd_lpz BCC,
-  INX,
-L: fd_lpz
-  tos 1 + STX,
-L: fd_lp
-  tos LDA,
-  t1 STA,
-  tos 1 + LDA,
-  t1 1 + STA,            \ t1 = входът
+L: fd_nx                 \ стъпка: len += дължината + 5
+  ch LDA,
   CLC,
-  t1 LDA,
-  4 # ADC,
-  t1 STA,                \ t3 = [дължина][знаци]
-  fd_1 BCC,
-  t1 1 + INC,
-L: fd_1
-  0 # LDY,
-  t1 )Y LDA,
+  5 # ADC,
+  len ADC,
+  len STA,
+  fd_n1 BCC,
+  len 1 + INC,
+L: fd_n1
+  SEC,
+L: fd_lp                 \ len = входът;  C = 0: само стъпка, без сравняване
+  4 # LDY,
+  len )Y LDA,
   fd_no BEQ,
   ch STA,
+  fd_nx BCC,
+  len LDA,
+  3 # ADC,               \ C = 1: t1 = len + 4 = [дължина][знаци]
+  t1 STA,
+  len 1 + LDA,
+  0 # ADC,
+  t1 1 + STA,
+  0 # LDY,
+  ch LDA,
   jmpa JSR,              \ call method
   fd_nx BNE,
-  add2 JSR,
-  tos 1 + LDA,
+  2 # LDY,               \ намерен: броячът += стъпката
+  t3 LDA,
+  CLC,
+  len )Y ADC,
+  len )Y STA,
+  INY,
+  0 # LDA,
+  len )Y ADC,
+  len )Y STA,
+  len 1 + LDA,
   PHA,
-  tos LDA,
+  len LDA,
   PHA,
   1 # LDA,
-  tos STA,
-  0 # LDA,
-  tos 1 + STA,
-  next JMP,
+  wpush0a JMP,
 
 L: fd_no
   t2 1 + LDA,            \ името / xt обратно в стека
@@ -1668,9 +1941,7 @@ L: fd_no
   t2 LDA,
   PHA,
   0 # LDA,
-  tos STA,
-  tos 1 + STA,
-  next JMP,
+  wpush0a JMP,
 
 ALIGN2
 L: p_wfnd  P: WFND       \ ( xt речник -- вход 1 | xt 0 )
@@ -1679,7 +1950,7 @@ L: p_wfnd  P: WFND       \ ( xt речник -- вход 1 | xt 0 )
 L: wf_c
   DEY,
   t2 ,Y LDA,             \ xt е в t2 (не е адрес)
-  tos )Y CMP,
+  len )Y CMP,
   wf_e BNE,
   TYA,
   wf_c BNE,
@@ -1702,8 +1973,26 @@ L: rph2
   rsx STX,
   RTS,
 
-L: rldd
-  rsx LDX,
+L: _mrot                 \ X = Y = S: върхът <-> третата клетка
+  INX,
+  INX,
+L: _swap                 \ върхът <-> втората
+  INX,
+  INX,
+  INX,
+  INY,
+  _sw_b JSR,
+  INX,
+  INY,
+L: _sw_b                 \ един байт
+  $100 ,X LDA,
+  PHA,
+  $100 ,Y LDA,
+  $100 ,X STA,
+  PLA,
+  $100 ,Y STA,
+  RTS,
+
 L: ldd
   ldat JSR,
   TAY,
@@ -1720,12 +2009,12 @@ L: stat
   0 X) STA,              \ store byte indirect
   inrz JMP,
 
-L: pa_adv                \ t1++, tos--
+L: pa_adv                \ t1++, len--
   t1 INC,
   dect BNE,
   t1 1 + INC,
 L: dect
-  tos # LDX,
+  len # LDX,
 L: decr
   0 ,X LDA,
   _dec BNE,
@@ -1746,96 +2035,6 @@ L: rph1
   1 ,X STA,
   0 ,X STY,
   rsx STX,
-  RTS,
-
-L: dodrop
-  tos LDY,
-  ch STY,
-  tos 1 + LDA,
-  PHA,
-  INX,
-  $100 ,X LDA,
-  tos STA,
-  INX,
-  $100 ,X LDA,
-  tos 1 + STA,
-  PLA,
-  RTS,
-
-L: _mrot
-  INX,
-  INX,
-L: _swap
-  INX,
-  tos LDA,
-  $100 ,X LDY,
-  $100 ,X STA,
-  tos STY,
-  tos 1 + LDA,
-  $101 ,X LDY,
-  $101 ,X STA,
-  tos 1 + STY,
-  RTS,
-
-L: pltos                 \ ++ --
-  0 # LDY,
-L: pltosz
-  CLC,
-  tos )Y ADC,
-  tos )Y STA,
-  INY,
-  TXA,
-  tos )Y ADC,
-  tos )Y STA,
-  RTS,
-
-L: add2
-  2 # LDY,               \ намерен: броячът += 2 (както в c4f)
-  TYA,
-  0 # LDX,
-  pltosz BEQ,
-
-L: addind
-  CLC,
-  tos LDA,
-  ipy ADC,
-  TAY,
-  ipy STA,
-  tos 1 + LDA,
-  ip 1 + ADC,
-  ip 1 + STA,
-  RTS,
-
-L: do_sub
-  TXA,
-  TAY,
-  INX,
-  INX,
-  SEC,
-  do_sub1 JSR,
-  ch STA,
-L: do_sub1
-  INX,
-  INY,
-  $100 ,X LDA,
-  $100 ,Y SBC,
-  RTS,
-
-L: _lodsw
-  ip )Y LDA,
-  TAX,
-  INY,
-  ip )Y LDA,
-  INY,
-  _ldsw BNE,
-  ip 1 + INC,
-L: _ldsw
-  RTS,
-
-L: _pop_ip
-  rpop JSR,
-  ip 1 + STA,
-  ipy STY,
   RTS,
 
 L: nipay

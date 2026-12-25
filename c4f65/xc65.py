@@ -4,9 +4,10 @@
 #   вход [xt][брояч][дължина][име], расте надолу от VT0; думите за компилиране са с „`“ в края на името.
 #   Езикът на k65.f:  : ИМЕ ... ;   (: ИМЕ` ... ; - макрос: изпълнява се при компилиране; изрично ИМЕ` в дефиниция го компилира)
 #     m: ИМЕ текст ;  - текстов макрос ИМЕ`: текстът се компилира наново при всяко използване
-#     IF ELSE THEN BEGIN UNTIL AGAIN WHILE REPEAT FOR NEXT EXIT RECURSE  ['] ИМЕ  ." текст"  TO ИМЕ
+#     IF ELSE THEN CASE OF ;OF ;CASE BEGIN UNTIL AGAIN WHILE REPEAT FOR NEXT EXIT RECURSE  ['] ИМЕ  ." текст"  TO ИМЕ
 #     n CONST ИМЕ   VARIABLE ИМЕ   n VALUE ИМЕ   \ ...   ( ... )
 #     n QUAN ИМЕ    n POINT ИМЕ    xt VECTOR ИМЕ   ' ИМЕ   TO ИМЕ   AT ИМЕ   n ,   n C,   M: ИМЕ` текст ;
+#     ( p1 .. | l1 .. -- ) func: ИМЕ ... return   (без LOCALS/)
 #     CALL ... THEN (клетка с адрес: вика кода след THEN)   AHEAD   IF? (не маха)   -IF (< 0, не маха)
 #     ,<  спира компилирането без (X    >,  продължава го;   : в дефиниция = преливане в следващата дума
 import os, re, sys
@@ -24,7 +25,7 @@ class XC:
         s.org,s.code,s.sym,s.prims=vm or load_vm()
         s.m=bytearray(65536); s.m[s.org:s.org+len(s.code)]=s.code
         s.here=s.sym['forth']; s.t=VT0-5                    # краят на речника: вход с дължина 0
-        s.words=dict(s.prims); s.macros={}; s.mode=None; s.ctl=[]; s.stack=[]; s.last=None; s.values={}
+        s.words=dict(s.prims); s.macros={}; s.mode=None; s.ctl=[]; s.stack=[]; s.last=None; s.values={}; s.saved=None; s.rem=[]
         for n,x in s.prims.items(): s.entry(n,x)
     # ---- памет
     def w(s,a,v): s.m[a]=v&255; s.m[a+1]=(v>>8)&255
@@ -52,9 +53,28 @@ class XC:
             t=s.nexttok()
             if t is None: break
             if t=='\\': s.parse('\n'); continue
-            if t=='(': s.parse(')'); continue
+            if t=='(': s.comment(); continue
             s.token(t)
         s.text,s.pos=old
+    def comment(s):
+        """( ... ) : вложени, на няколко реда, с \\ вътре; думите на ниво 1 са за func:"""
+        lvl=1; s.rem=[]
+        while lvl:
+            t=s.nexttok()
+            if t is None: raise Exception('незатворена (')
+            if t=='(': lvl+=1
+            elif t==')': lvl-=1
+            elif t=='\\': s.parse('\n')
+            elif lvl==1: s.rem.append(t)
+    def func(s):
+        """( p1 .. | l1 .. -- ) func: ИМЕ ... return : рамка (PAR, имената са LQ1 + 8k (от 0)"""
+        name=s.nexttok(); s.define(name,s.here); s.last=s.here; s.mode=':'
+        r=s.rem[:s.rem.index('--')] if '--' in s.rem else s.rem
+        p=r.index('|') if '|' in r else len(r); n=[x for x in r if x!='|']
+        if len(n)>16: raise Exception('повече от 16 имена: '+name)
+        s.saved=dict(s.words)
+        for i,x in enumerate(n): s.words[x]=s.xt('LQ1')+8*i
+        if n: s.call('(PAR'); s.m[s.here]=-2*p&255; s.m[s.here+1]=-2*len(n)&255; s.here+=2
     def textmacro(s,t):
         """M: ИМЕ текст ;   M?: | ИМЕ текст |  (разделителят е избран)  ->  [(MAC][брой][текст]
         ИМЕ` се разгръща и при кроскомпилиране; без ` (:IF ...) остава само дума в образа"""
@@ -76,10 +96,12 @@ class XC:
         s.pos=e+1; return s.text[a:e]
     MAKERS={'CONST':((),'(@;'),'VALUE':(('(V!;',),'(@;'),'QUAN':(('(V3','(V!;'),'(@;'),
             'POINT':(('(.!;',),'(JUMP'),'VECTOR':(('(V!;',),'(#')}
-    MARKS={'IF':'(IF','IF?':'(IF?','-IF':'(-IF','AHEAD':'(JUMP','CALL':None}      # код + клетка за THEN
+    MARKS={'IF':'(IF','IF?':'(IF?','OF':'(OF','-IF':'(-IF','AHEAD':'(JUMP','CALL':None}      # код + клетка за THEN
     def token(s,t):
         T=t.upper() if t.upper() in s.words or s.mode else t
         if s.mode is None and t in ('m:','M:','M?:'): s.textmacro(t); return
+        if s.mode is None and t=='func:': s.func(); return
+        if s.mode and t=='return' and s.saved: s.call('(X'); s.words=s.saved; s.saved=None; s.mode=None; return
         if s.mode and t+'`' in s.macros: s.compile(s.macros[t+'`']); return
         if t==':':
             name=s.nexttok()
@@ -88,6 +110,7 @@ class XC:
             v=s.num(t)
             if v is not None: s.stack.append(v); return
             if t=='VARIABLE': s.define(s.nexttok(),s.here); s.call('(V1'); s.comma(0); return
+            if t=='CREATE': s.define(s.nexttok(),s.here); s.call('(V1'); return
             if t in s.MAKERS:                                    # [методи][име:][код][стойност]; TO = xt-2, AT = xt-4
                 pre,code=s.MAKERS[t]
                 for p in pre: s.call(p)
@@ -113,7 +136,13 @@ class XC:
         if t in s.MARKS:
             if s.MARKS[t]: s.call(s.MARKS[t])
             s.ctl.append(s.here); s.comma(0); return
-        if t=='ELSE': s.call('(JUMP'); a=s.ctl.pop(); s.ctl.append(s.here); s.comma(0); s.w(a,s.here); return
+        if t=='CASE': s.ctl.append(None); return
+        if t==';CASE':
+            while True:
+                a=s.ctl.pop()
+                if a is None: return
+                s.w(a,s.here)
+        if t in('ELSE',';OF'): s.call('(JUMP'); a=s.ctl.pop(); s.ctl.append(s.here); s.comma(0); s.w(a,s.here); return
         if t=='THEN': s.w(s.ctl.pop(),s.here); return
         if t=='BEGIN': s.ctl.append(s.here); return
         if t=='UNTIL': s.call('(IF'); s.comma(s.ctl.pop()); return
