@@ -9,7 +9,9 @@ $C000 CONST EGGT
   EGGH TO H ['] (## EGGH - TO HOFS ;
 : STOP 0 TO HOFS OLDH TO H OLDT TO T ['] T TO vT ;
 EGG
+2 $0C C!
 INCLUDE K65.F
+0 $0C C!
 HERE TO H
 ." EGG " T U. HERE U. ' COLD U.   \ за egg65.py: речник, край на нишките, COLD
 T EGGT - FIRST + TO T

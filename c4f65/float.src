@@ -1,0 +1,801 @@
+; float.src - числа с плаваща запетая за c4f65: мантиса 5 байта, експонента 1 байт
+;   в паметта: m0 m1 m2 m3 m4 e  (m0 е най-младшият);  стойност = 0,1mmm.. * 2^(e-128),  e = 0 е числото 0
+;   старшият бит на мантисата винаги е 1, затова на негово място (бит 7 на m4) стои знакът: 1 = отрицателно
+;   на стека: 3 клетки ( m0m1 m2m3 m4e ), най-отгоре са знакът и експонентата
+;   закръгляне към най-близкото, при равенство - по-голямото по модул
+;   сглобява се с mkfloat.py -> floatc.f; от ядрото ползва само ip, ipy и входа на NOP (jmp getw)
+ip      equ  $05
+ipy     equ  $07
+ag      equ  $28      ; пазещ байт под мантисата
+am      equ  $29      ; 5 байта: операнд A и резултатът
+ae      equ  $2E      ; експонентата, 16 бита: ae+1 <> 0 = извън обхвата
+as      equ  $30      ; бит 7 = знакът
+bg      equ  $31
+bm      equ  $32
+be      equ  $37
+bs      equ  $38
+q       equ  $39      ; 6 байта: множителят, частното
+ret     equ  $3F
+cnt     equ  $41
+fer     equ  $42      ; грешка: 1 препълване, 2 деление на 0, 3 не се побира в цяло число
+
+        org  $2000
+done:                 ; float.f слага адресите на 3, 8 и 12
+  ldy   ipy
+  jmp   $0000         ; getw
+ferr:                 ; A = номерът; продължава в нишката, която пише съобщението
+  sta   fer
+  lda   #0
+  sta   ipy
+  lda   #0
+  sta   ip+1
+  jmp   done
+
+; ---- двата операнда: ( A B -- )
+pop2:
+  pla
+  sta   ret
+  pla
+  sta   ret+1
+  pla
+  sta   bs            ; знакът е в бит 7
+  ora   #$80          ; скритата единица
+  sta   bm+4
+  pla
+  sta   be
+  pla
+  sta   bm+2
+  pla
+  sta   bm+3
+  pla
+  sta   bm+0
+  pla
+  sta   bm+1
+  jmp   pop1a
+pop1:                 ; само A
+  pla
+  sta   ret
+  pla
+  sta   ret+1
+pop1a:
+  pla
+  sta   as
+  ora   #$80
+  sta   am+4
+  pla
+  sta   ae
+  pla
+  sta   am+2
+  pla
+  sta   am+3
+  pla
+  sta   am+0
+  pla
+  sta   am+1
+  lda   #0
+  sta   ag
+  sta   bg
+  sta   ae+1
+  lda   ret+1
+  pha
+  lda   ret
+  pha
+  rts
+
+; ---- резултатът: нормализира, закръгля, проверява обхвата
+zero:
+  ldx   #6
+  lda   #0
+ze_1:
+  pha
+  dex
+  bne   ze_1
+  jmp   done
+
+norm:                 ; A <> 0 или = 0; докато старшият бит стане 1
+  lda   am+4
+  bmi   pack
+  bne   no_bit
+  ora   am+3          ; старшият байт е 0: цял байт наведнъж
+  ora   am+2
+  ora   am+1
+  ora   am+0
+  ora   ag
+  beq   zero
+  ldx   #4
+no_by:
+  lda   am-1,x
+  sta   am,x
+  dex
+  bpl   no_by
+  lda   #0
+  sta   ag
+  sec
+  lda   ae
+  sbc   #8
+  sta   ae
+  bcs   norm
+  dec   ae+1
+  jmp   norm
+no_bit:
+  lda   ae
+  bne   no_1
+  dec   ae+1
+no_1:
+  dec   ae
+  asl   ag
+  rol   am+0
+  rol   am+1
+  rol   am+2
+  rol   am+3
+  rol   am+4
+  lda   am+4
+  bpl   no_bit
+
+pack:                 ; старшият бит е 1
+  lda   ag
+  bpl   pk_1
+  inc   am+0          ; + 1 в младшия бит
+  bne   pk_1
+  inc   am+1
+  bne   pk_1
+  inc   am+2
+  bne   pk_1
+  inc   am+3
+  bne   pk_1
+  inc   am+4
+  bne   pk_1
+  lda   #$80          ; 1,111.. -> 10,00..
+  sta   am+4
+  inc   ae
+  bne   pk_1
+  inc   ae+1
+pk_1:
+  lda   ae+1
+  bmi   zero          ; твърде малко
+  bne   over
+  lda   ae
+  beq   zero
+  lda   am+1
+  pha
+  lda   am+0
+  pha
+  lda   am+3
+  pha
+  lda   am+2
+  pha
+  lda   ae
+  pha
+  lda   as
+  ora   #$7F
+  and   am+4
+  pha
+  jmp   done
+over:
+  lda   #1
+  jmp   ferr
+
+; ---- събиране
+  align2
+p_fsub:               ; =: F-      ( a b -- a-b )
+  tsx
+  lda   $101,x
+  eor   #$80
+  sta   $101,x
+
+  align2
+p_fadd:               ; =: F+      ( a b -- a+b )
+  jsr   pop2
+  lda   be
+  beq   pack0         ; b = 0
+  lda   ae
+  beq   ad_sw         ; a = 0
+  sec
+  sbc   be
+  bcs   ad_1
+ad_sw:                ; по-голямата експонента да е в A
+  ldx   #5
+ad_s1:
+  lda   am-1,x
+  ldy   bm-1,x
+  sta   bm-1,x
+  sty   am-1,x
+  dex
+  bne   ad_s1
+  lda   ae
+  ldy   be
+  sta   be
+  sty   ae
+  lda   as
+  ldy   bs
+  sta   bs
+  sty   as
+  lda   be
+  beq   pack0
+  sec
+  lda   ae
+  sbc   be
+ad_1:
+  cmp   #43           ; b е под четвърт от младшия бит
+  bcs   pack0
+  ldy   #0            ; Y <> 0: изпаднали са единици
+ad_by:
+  cmp   #8
+  bcc   ad_bi
+  sbc   #8
+  sta   cnt
+  lda   bg
+  beq   ad_b1
+  iny
+ad_b1:
+  lda   bm+0
+  sta   bg
+  lda   bm+1
+  sta   bm+0
+  lda   bm+2
+  sta   bm+1
+  lda   bm+3
+  sta   bm+2
+  lda   bm+4
+  sta   bm+3
+  lda   #0
+  sta   bm+4
+  lda   cnt
+  jmp   ad_by
+pack0:                ; A е готово, но може да е 0
+  lda   ae
+  beq   zero_
+  jmp   pack
+zero_:
+  jmp   zero
+ad_bi:
+  tax
+  beq   ad_go
+ad_b2:
+  lsr   bm+4
+  ror   bm+3
+  ror   bm+2
+  ror   bm+1
+  ror   bm+0
+  ror   bg
+  bcc   ad_b3
+  iny
+ad_b3:
+  dex
+  bne   ad_b2
+ad_go:
+  tya
+  beq   ad_g1
+  lda   bg
+  ora   #1
+  sta   bg
+ad_g1:
+  lda   as
+  eor   bs
+  bmi   ad_sub
+  clc
+  lda   ag
+  adc   bg
+  sta   ag
+  lda   am+0
+  adc   bm+0
+  sta   am+0
+  lda   am+1
+  adc   bm+1
+  sta   am+1
+  lda   am+2
+  adc   bm+2
+  sta   am+2
+  lda   am+3
+  adc   bm+3
+  sta   am+3
+  lda   am+4
+  adc   bm+4
+  sta   am+4
+  bcc   ad_ok
+  ror   am+4
+  ror   am+3
+  ror   am+2
+  ror   am+1
+  ror   am+0
+  ror   ag
+  inc   ae
+  bne   ad_ok
+  inc   ae+1
+ad_ok:
+  jmp   pack
+ad_sub:
+  sec
+  lda   ag
+  sbc   bg
+  sta   ag
+  lda   am+0
+  sbc   bm+0
+  sta   am+0
+  lda   am+1
+  sbc   bm+1
+  sta   am+1
+  lda   am+2
+  sbc   bm+2
+  sta   am+2
+  lda   am+3
+  sbc   bm+3
+  sta   am+3
+  lda   am+4
+  sbc   bm+4
+  sta   am+4
+  bcs   ad_no
+  sec                 ; |a| < |b|: обръща знака
+  lda   #0
+  sbc   ag
+  sta   ag
+  lda   #0
+  sbc   am+0
+  sta   am+0
+  lda   #0
+  sbc   am+1
+  sta   am+1
+  lda   #0
+  sbc   am+2
+  sta   am+2
+  lda   #0
+  sbc   am+3
+  sta   am+3
+  lda   #0
+  sbc   am+4
+  sta   am+4
+  lda   as
+  eor   #$80
+  sta   as
+ad_no:
+  jmp   norm
+
+; ---- умножение: 40 бита, младшата половина на произведението минава през ag
+  align2
+p_fmul:               ; =: F*      ( a b -- a*b )
+  jsr   pop2
+  lda   ae
+  beq   mu_z
+  lda   be
+  beq   mu_z
+  clc                 ; e = ea + eb - 128
+  adc   ae
+  sta   ae
+  rol   ae+1
+  sec
+  sbc   #128
+  sta   ae
+  bcs   mu_1
+  dec   ae+1
+mu_1:
+  lda   as
+  eor   bs
+  sta   as
+  ldx   #4
+mu_2:
+  lda   am,x
+  sta   q,x
+  lda   #0
+  sta   am,x
+  dex
+  bpl   mu_2
+  inx
+mu_by:
+  lda   q,x
+  bne   mu_3
+  lda   am+0          ; 8 нули в множителя
+  sta   ag
+  lda   am+1
+  sta   am+0
+  lda   am+2
+  sta   am+1
+  lda   am+3
+  sta   am+2
+  lda   am+4
+  sta   am+3
+  lda   #0
+  sta   am+4
+  beq   mu_nx
+mu_z:
+  jmp   zero
+mu_3:
+  sec                 ; стражът отбелязва края на байта
+  ror   a
+mu_bi:
+  bcc   mu_sh
+  tay
+  clc
+  lda   am+0
+  adc   bm+0
+  sta   am+0
+  lda   am+1
+  adc   bm+1
+  sta   am+1
+  lda   am+2
+  adc   bm+2
+  sta   am+2
+  lda   am+3
+  adc   bm+3
+  sta   am+3
+  lda   am+4
+  adc   bm+4
+  sta   am+4
+  tya
+mu_sh:
+  ror   am+4
+  ror   am+3
+  ror   am+2
+  ror   am+1
+  ror   am+0
+  ror   ag
+  lsr   a
+  bne   mu_bi
+mu_nx:
+  inx
+  cpx   #5
+  bne   mu_by
+  jmp   norm
+
+; ---- деление: 42 бита на частното
+dzer:
+  lda   #2
+  jmp   ferr
+
+  align2
+p_fdiv:               ; =: F/      ( a b -- a/b )
+  jsr   pop2
+  lda   be
+  beq   dzer
+  lda   ae
+  beq   zero2
+  sec                 ; e = ea - eb + 129
+  sbc   be
+  sta   ae
+  bcs   dv_1
+  dec   ae+1
+dv_1:
+  clc
+  lda   ae
+  adc   #129
+  sta   ae
+  bcc   dv_2
+  inc   ae+1
+dv_2:
+  lda   as
+  eor   bs
+  sta   as
+  ldx   #5
+  lda   #1            ; стражът: 8 бита в байт
+  sta   q,x
+  clc
+  bcc   dv_lp
+zero2:
+  jmp   zero
+dv_no:                ; бит 0
+  clc
+dv_sh:
+  rol   q,x
+  bcs   dv_by
+dv_n2:
+  asl   am+0
+  rol   am+1
+  rol   am+2
+  rol   am+3
+  rol   am+4
+  bcs   dv_yes
+dv_lp:
+  lda   am+4
+  cmp   bm+4
+  bcc   dv_no
+  bne   dv_yes
+  lda   am+3
+  cmp   bm+3
+  bcc   dv_no
+  bne   dv_yes
+  lda   am+2
+  cmp   bm+2
+  bcc   dv_no
+  bne   dv_yes
+  lda   am+1
+  cmp   bm+1
+  bcc   dv_no
+  bne   dv_yes
+  lda   am+0
+  cmp   bm+0
+  bcc   dv_no
+dv_yes:
+  sec
+  lda   am+0
+  sbc   bm+0
+  sta   am+0
+  lda   am+1
+  sbc   bm+1
+  sta   am+1
+  lda   am+2
+  sbc   bm+2
+  sta   am+2
+  lda   am+3
+  sbc   bm+3
+  sta   am+3
+  lda   am+4
+  sbc   bm+4
+  sta   am+4
+  sec
+  bcs   dv_sh
+dv_by:
+  dex
+  bmi   dv_end
+  lda   #1
+  cpx   #0
+  bne   dv_b1
+  lda   #$40          ; в последния байт само 2 бита
+dv_b1:
+  sta   q,x
+  bne   dv_n2
+dv_end:
+  lda   q+0
+  lsr   a
+  ror   a
+  ror   a
+  sta   ag
+  ldx   #4
+dv_mv:
+  lda   q+1,x
+  sta   am,x
+  dex
+  bpl   dv_mv
+  jmp   norm
+
+; ---- сравняване
+  align2
+p_fcmp:               ; =: FCMP    ( a b -- -1 | 0 | 1 )
+  jsr   pop2
+  lda   ae
+  bne   cm_1
+  sta   as            ; 0 няма знак
+cm_1:
+  lda   be
+  bne   cm_2
+  sta   bs
+cm_2:
+  lda   as
+  eor   bs
+  bmi   cm_sg         ; различни знаци
+  lda   ae
+  cmp   be
+  bne   cm_mg
+  lda   ae
+  beq   cm_eq
+  ldx   #4
+cm_lp:
+  lda   am,x
+  cmp   bm,x
+  bne   cm_mg
+  dex
+  bpl   cm_lp
+cm_eq:
+  lda   #0
+  beq   cm_ps
+cm_mg:                ; C = 1: |a| > |b|
+  lda   as
+  bpl   cm_c
+  bcc   cm_gt
+  bcs   cm_lt
+cm_c:
+  bcs   cm_gt
+cm_lt:
+  lda   #$FF
+cm_ps:
+  pha
+  pha
+  jmp   done
+cm_sg:
+  lda   as
+  bmi   cm_lt
+cm_gt:
+  lda   #0
+  pha
+  lda   #1
+  pha
+  jmp   done
+
+; ---- цели числа
+  align2
+p_dtof:               ; =: D>F     ( мл ст -- f ) двойно със знак
+  pla
+  sta   am+3
+  pla
+  sta   am+4
+  sta   as
+  pla
+  sta   am+1
+  pla
+  sta   am+2
+  lda   #0
+  sta   am+0
+  sta   ag
+  sta   ae+1
+  lda   #160
+  sta   ae
+  lda   as
+  bpl   dt_1
+  sec
+  lda   #0
+  sbc   am+0
+  sta   am+0
+  lda   #0
+  sbc   am+1
+  sta   am+1
+  lda   #0
+  sbc   am+2
+  sta   am+2
+  lda   #0
+  sbc   am+3
+  sta   am+3
+  lda   #0
+  sbc   am+4
+  sta   am+4
+dt_1:
+  jmp   norm
+
+  align2
+p_ftod:               ; =: F>D     ( f -- мл ст ) отрязва дробната част
+  jsr   pop1
+  lda   ae
+  cmp   #129
+  bcc   ft_z          ; |f| < 1
+  sec
+  lda   #160
+  sbc   ae
+  bcc   ft_e
+  tax
+  beq   ft_mi
+ft_1:
+  lsr   am+4
+  ror   am+3
+  ror   am+2
+  ror   am+1
+  dex
+  bne   ft_1
+ft_sg:
+  lda   as
+  bpl   ft_ps
+ft_ng:
+  sec
+  lda   #0
+  sbc   am+1
+  sta   am+1
+  lda   #0
+  sbc   am+2
+  sta   am+2
+  lda   #0
+  sbc   am+3
+  sta   am+3
+  lda   #0
+  sbc   am+4
+  sta   am+4
+ft_ps:
+  lda   am+2
+  pha
+  lda   am+1
+  pha
+  lda   am+4
+  pha
+  lda   am+3
+  pha
+  jmp   done
+ft_z:
+  ldx   #4
+  lda   #0
+ft_z1:
+  pha
+  dex
+  bne   ft_z1
+  jmp   done
+ft_mi:                ; 2^31 <= |f| < 2^32: само -2^31 се побира
+  lda   as
+  bpl   ft_e
+  lda   am+4
+  cmp   #$80
+  bne   ft_e
+  lda   am+3
+  ora   am+2
+  ora   am+1
+  beq   ft_ng
+ft_e:
+  lda   #3
+  jmp   ferr
+
+; ---- стек и памет
+  align2
+p_fdup:               ; =: FDUP    ( a -- a a )
+  tsx
+  lda   $106,x
+  pha
+  lda   $105,x
+  pha
+  lda   $104,x
+  pha
+  lda   $103,x
+  pha
+  lda   $102,x
+  pha
+  lda   $101,x
+  pha
+  jmp   done
+
+  align2
+p_fover:              ; =: FOVER   ( a b -- a b a )
+  tsx
+  lda   $10C,x
+  pha
+  lda   $10B,x
+  pha
+  lda   $10A,x
+  pha
+  lda   $109,x
+  pha
+  lda   $108,x
+  pha
+  lda   $107,x
+  pha
+  jmp   done
+
+  align2
+p_fdrop:              ; =: FDROP   ( a -- )
+  pla
+  pla
+  pla
+  pla
+  pla
+  pla
+  jmp   done
+
+  align2
+p_fswap:              ; =: FSWAP   ( a b -- b a )
+  tsx
+  lda   #6
+  sta   cnt
+fw_1:
+  lda   $101,x
+  ldy   $107,x
+  sta   $107,x
+  tya
+  sta   $101,x
+  inx
+  dec   cnt
+  bne   fw_1
+  jmp   done
+
+  align2
+p_fld:                ; =: F@      ( адрес -- f )
+  pla
+  sta   ret
+  pla
+  sta   ret+1
+  ldx   #5
+fl_1:
+  ldy   fl_t,x
+  lda   (ret),y
+  pha
+  dex
+  bpl   fl_1
+  jmp   done
+fl_t:
+  db    4,5,2,3,0,1
+
+  align2
+p_fst:                ; =: F!      ( f адрес -- )
+  pla
+  sta   ret
+  pla
+  sta   ret+1
+  ldx   #0
+fs_1:
+  ldy   fl_t,x
+  pla
+  sta   (ret),y
+  inx
+  cpx   #6
+  bne   fs_1
+  jmp   done

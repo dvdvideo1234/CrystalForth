@@ -3,6 +3,7 @@
 #   py run65.py "2 3 + ."             -> изхода;   файлове за INCLUDE: run(text, files={'ИМЕ': текст})
 #   py run65.py -i C4F65.IMG "2 3 + ."            ядрото е от файл, записан с TSAVE (без asm6502.py и xc65.py)
 #   py run65.py "INCLUDE EGGA.F\nTSAVE C4F65.IMG"  записва ядрото; INCLUDE чете *.f от тази папка
+#   файловете с блокове (*.BLK, *.SCR) се четат от тази папка двоично; променените се записват пак в нея (виж block.f)
 #   EMU6502 = папката nvm65 на emu6502, EMU6502LIB = библиотеката
 import os, sys
 HERE=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,HERE)
@@ -41,9 +42,12 @@ if __name__=='__main__':
     a=sys.argv[1:]
     if a[:1]==['-i']: use(Image(open(a[1],'rb').read())); a=a[2:]
     src={f.upper():open(os.path.join(HERE,f),encoding='latin1').read() for f in os.listdir(HERE) if f.lower().endswith('.f')}
+    BLK=('.BLK','.SCR')
+    src.update({f.upper():open(os.path.join(HERE,f),'rb').read() for f in os.listdir(HERE) if f.upper().endswith(BLK)})
     c=run(' '.join(a).replace('\\n','\n')+'\n',src)
     print(c.text); print('тактове:',c.cycles)
     for n,b in c.files.items():
         n=os.path.basename(n.replace('\\','/'))
-        if os.path.splitext(n)[1].upper()!='.IMG': print('не е записан (само *.IMG):',n); continue
-        open(n,'wb').write(b); print('записан %s: %d байта'%(n,len(b)))
+        e=os.path.splitext(n)[1].upper()
+        if e not in BLK+('.IMG',): print('не е записан (само *.IMG, *.BLK, *.SCR):',n); continue
+        open(os.path.join(HERE,n) if e in BLK else n,'wb').write(b); print('записан %s: %d байта'%(n,len(b)))

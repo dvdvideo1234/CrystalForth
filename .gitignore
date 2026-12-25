@@ -1,5 +1,6 @@
 __pycache__/
 /c4f65/*.zip
+/c4f65t/*.zip
 /_checkpoints/
 # neo6502 emulator v1.3.0 (neo6502.zip)
 /Neo6502B/*.zip

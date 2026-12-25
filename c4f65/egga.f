@@ -22,7 +22,9 @@ INCLUDE C4F65.F
 INCLUDE C4F65.F
 quitv QV!
 ]ASM
+2 $0C C!
 INCLUDE K65.F
+0 $0C C!
 ' COLD QV !
 HERE TO H
 ." EGG " T U. HERE U.
@@ -31,8 +33,8 @@ END!
 STOP
 
 \ ---- TSAVE: файлът е от части [работен адрес:2][дължина:2][данни]; първата започва с COLD на машинния код
-' (INCL 1- CONST `INCL          \ ldy tos / lda tos+1 / jsr $F008 / sty tos / sta tos+1 / jmp next
-: BIOS ( АДРЕС -- ) CODE `INCL @ , `INCL 2+ @ , JSR, `INCL 7 + JMP, ;      \ ИМЕ ( x -- y ) : JSR АДРЕС
+' (INCL 1- CONST `INCL          \ pla / tay / pla / jsr $F008 / jmp wpush
+: BIOS ( АДРЕС -- ) CODE `INCL @ , `INCL 2+ C@ C, JSR, `INCL 6 + JMP, C; ;  \ ИМЕ ( x -- y ) : JSR АДРЕС
 $F014 BIOS (FCRE                \ ( име -- 0 ) нов файл;  ( 0 -- 0 ) затваря го
 $F018 BIOS (FWR                 \ ( [адрес][дължина] -- брой )
 CREATE BLK 0 , 0 ,

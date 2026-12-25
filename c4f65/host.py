@@ -9,6 +9,9 @@
 #     $F014 FCREATE : A:Y = адрес на името (0 = затваря файла за запис) -> 0 = отворен
 #     $F018 FWRITE  : A:Y = адрес на блок [адрес:2][дължина:2] -> записаните байтове (добавя към файла)
 #     $F010 BREAD   : A:Y = адрес                    -> целият останал текущ файл (двоичен) на адреса; брой байтове, файлът се затваря
+#     $F01C FIO     : A:Y = адрес на блок [функция:1][p1:2][p3:2], файлът с блокове (канал 6, двоичен) -> 0 = наред, 1 = грешка
+#                     функциите са на Neo6502 (група 3): 4 отваря (p1 = име, p3 = 2 съществуващ, 3 нов)  5 затваря  6 позиция p1:p3
+#                     7 връща позицията  8 чете  9 пише (p1 = адрес, p3 = дължина -> действителната)  10 размер в p1:p3
 #   (по-долу и старите портове в паметта - вече не се ползват от ядрото)
 #   $F001  запис      : знак към изхода
 #   $F004  четене     : следващ знак от клавиатурата
@@ -24,7 +27,7 @@ DEMO_FILES={
 class Host:
     def __init__(s,mem,text,files=None):
         s.mem=mem; s.inp=list(text.encode()) if isinstance(text,str) else list(text); s.out=bytearray()
-        s.files=DEMO_FILES if files is None else files; s.stack=[]; s.nm=[]; s.ml=[]; s.status=1; s.res=0; s.wfiles={}; s.wname=None
+        s.files=DEMO_FILES if files is None else files; s.stack=[]; s.nm=[]; s.ml=[]; s.status=1; s.res=0; s.wfiles={}; s.wname=None; s.bname=None; s.bpos=0
     def rd(s,a):
         if a==0xF004:
             if not s.inp: raise Done()
@@ -41,7 +44,8 @@ class Host:
                 ad=s.nm[0]|s.nm[1]<<8; s.nm=[]
                 if ad==0: s.stack=[]; s.status=0; return
                 nm=bytes(s.mem[ad+1:ad+1+s.mem[ad]]).decode('latin1').upper()
-                if nm in s.files: s.stack.append(s.files[nm].split('\n')); s.status=0
+                if nm in s.files:
+                    f=s.files[nm]; f=f if isinstance(f,str) else bytes(f).decode('latin1'); s.stack.append(f.split('\n')); s.status=0
                 else: s.status=1
             return
         if a in (0xF00C,0xF00D):
@@ -66,6 +70,31 @@ class Host:
             c=ln.rfind(' ',0,n)+1 or n
             f.insert(0,ln[c:]); ln=ln[:c]
         return bytes(32 if c<32 else c for c in ln.encode('latin1'))
+    def fio(s,b):
+        m=s.mem; w=lambda a: m[a]|m[a+1]<<8
+        def put(v): m[b+1:b+5]=v.to_bytes(4,'little')
+        fn,p1,p3=m[b],w(b+1),w(b+3); pos=p1|p3<<16
+        if fn==4:                                          # отваря; промененият файл отива в wfiles
+            if s.bname is not None or p3&255 not in (2,3): return 1
+            nm=bytes(m[p1+1:p1+1+m[p1]]).decode('latin1').upper()
+            if p3&255==3: s.wfiles[nm]=bytearray()
+            elif nm not in s.wfiles and nm not in s.files: return 1
+            s.bname=nm; s.bpos=0; return 0
+        if s.bname is None: return 1
+        nm=s.bname; f=s.wfiles.get(nm)
+        if f is None:
+            f=s.files[nm]; f=bytearray(f.encode('latin1') if isinstance(f,str) else f)
+        if fn==5: s.bname=None
+        elif fn==6: s.bpos=pos
+        elif fn==7: put(s.bpos)
+        elif fn==8:
+            d=f[s.bpos:s.bpos+p3]; m[p1:p1+len(d)]=d; s.bpos+=len(d); m[b+3],m[b+4]=len(d)&255,len(d)>>8
+        elif fn==9:
+            if len(f)<s.bpos: f+=bytes(s.bpos-len(f))
+            f[s.bpos:s.bpos+p3]=m[p1:p1+p3]; s.bpos+=p3; s.wfiles[nm]=f
+        elif fn==10: put(len(f))
+        else: return 1
+        return 0
     def bios(s,adr,ay):
         if adr==0xF000: s.out.append(ay&255); return ay
         if adr==0xF004:
@@ -87,5 +116,6 @@ class Host:
             if s.wname is None: return 0
             a=s.mem[ay]|s.mem[ay+1]<<8; n=s.mem[ay+2]|s.mem[ay+3]<<8
             s.wfiles[s.wname]+=s.mem[a:a+n]; return n
+        if adr==0xF01C: return s.fio(ay)
         raise Exception('BIOS: няма подпрограма на $%04X'%adr)
     RD=(0xF004,0xF008,0xF00C,0xF00D); WR=(0xF001,0xF008,0xF009,0xF00C,0xF00D)
