@@ -1,0 +1,224 @@
+; neo.src - F* F/ и функциите през фърмуера на Neo6502 (група 4: float 32 бита, около 7 цифри)
+;   форматът на стека е този на float.src: 3 клетки ( m0m1 m2m3 m4e ); фърмуерът вижда R1 и R2 в нулевата страница през байт
+;   сглобява се от mkneo.py -> neoc.f; имената на думите са от коментарите "=:"
+ipy     equ  $07
+ty      equ  $28      ; R1: ty b0 b1 b2 b3 през 2 байта; R2 е на съседните; ty = $40 float, 0 цяло 32 бита
+b0      equ  $2A
+b1      equ  $2C
+b2      equ  $2E
+b3      equ  $30
+fn      equ  $32
+s       equ  $33
+e       equ  $34
+m1      equ  $35
+cmd     equ  $FF00
+fun     equ  $FF01
+err     equ  $FF02
+par     equ  $FF04
+
+        org  $2000
+done:                 ; neo.f слага адресите на 3 (getw) и 6 (грешките на float.f)
+  ldy   ipy
+  jmp   $0000
+ferr:
+  jmp   $0000
+er1:
+  lda   #1            ; препълване
+  bne   ferr
+er2:
+  lda   #2            ; деление на 0
+  bne   ferr
+er4:
+  lda   #4            ; грешен аргумент
+  bne   ferr
+
+  align2
+p_ndiv:               ; =: F/~    ( f1 f2 -- f )
+  lda   #3
+  bne   bin
+  align2
+p_nmul:               ; =: F*~    ( f1 f2 -- f )
+  lda   #2
+  bne   bin
+  align2
+p_npow:               ; =: F**    ( f1 f2 -- f )
+  lda   #7
+bin:
+  ldx   #1
+  bne   ld0
+  align2
+p_nld:                ; =: NF!    ( f -- ) в R1
+  lda   #$FF
+  bne   una
+  align2
+p_nsqrt:              ; =: FSQRT  ( f -- f )
+  lda   #18
+  bne   una
+  align2
+p_nsin:               ; =: FSIN
+  lda   #19
+  bne   una
+  align2
+p_ncos:               ; =: FCOS
+  lda   #20
+  bne   una
+  align2
+p_ntan:               ; =: FTAN
+  lda   #21
+  bne   una
+  align2
+p_natan:              ; =: FATAN
+  lda   #22
+  bne   una
+  align2
+p_nexp:               ; =: FEXP
+  lda   #23
+  bne   una
+  align2
+p_nlog:               ; =: FLN
+  lda   #24
+  bne   una
+  align2
+p_nflr:               ; =: FLOOR
+  lda   #17
+una:
+  ldx   #0
+ld0:
+  sta   fn
+ld:                   ; X = 1: R2, после X = 0: R1
+  pla
+  sta   s
+  pla
+  sta   e
+  pla
+  sta   b0,x
+  pla
+  sta   b1,x
+  pla
+  pla
+  sta   m1
+  lda   e
+  cmp   #3
+  bcs   ld1
+  lda   #0            ; 0 и по-малките от обхвата на float
+  sta   b0,x
+  sta   b1,x
+  sta   b2,x
+  sta   b3,x
+  beq   ld2
+ld1:
+  sbc   #2            ; E = e - 2
+  lsr   a
+  sta   b3,x
+  lda   s
+  and   #$7F
+  bcc   ld3
+  ora   #$80
+ld3:
+  sta   b2,x
+  lda   s
+  and   #$80
+  ora   b3,x
+  sta   b3,x
+  lda   m1            ; закръгля отрязаното
+  bpl   ld2
+  inc   b0,x
+  bne   ld2
+  inc   b1,x
+  bne   ld2
+  inc   b2,x
+  bne   ld2
+  inc   b3,x
+ld2:
+  lda   #$40
+  sta   ty,x
+  dex
+  bpl   ld
+  lda   fn
+  bpl   ld4
+  jmp   done          ; NF!: само зарежда
+ld4:
+  cmp   #3
+  bne   msg
+  lda   b2+1
+  ora   b3+1
+  bne   msg
+  jmp   er2
+msg:
+  lda   #ty
+  sta   par
+  lda   #0
+  sta   par+1
+  lda   #2
+  sta   par+2
+  lda   fn
+  sta   fun
+  lda   #4
+  sta   cmd
+ms1:
+  lda   cmd
+  bne   ms1
+  lda   err
+  beq   pu
+  jmp   er4
+
+  align2
+p_nst:                ; =: NF@    ( -- f ) от R1
+pu:
+  lda   ty
+  asl   a
+  bmi   pu1
+  lda   #0            ; цяло: + 0,0 го прави float
+  sta   b0+1
+  sta   b1+1
+  sta   b2+1
+  sta   b3+1
+  sta   fn
+  lda   #$40
+  sta   ty+1
+  bne   msg
+pu1:
+  lda   b2
+  asl   a
+  lda   b3
+  rol   a             ; A = E
+  beq   zero
+  cmp   #255
+  beq   nan
+  clc
+  adc   #2
+  bcs   pe1
+  sta   e
+  lda   #0
+  pha
+  pha
+  lda   b1
+  pha
+  lda   b0
+  pha
+  lda   e
+  pha
+  lda   b3
+  and   #$80
+  sta   s
+  lda   b2
+  and   #$7F
+  ora   s
+  pha
+  jmp   done
+zero:
+  ldx   #6
+ze1:
+  pha
+  dex
+  bne   ze1
+  jmp   done
+nan:
+  lda   b2
+  asl   a
+  ora   b1
+  ora   b0
+  beq   pe1
+  jmp   er4
+pe1:
+  jmp   er1

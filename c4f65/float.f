@@ -14,7 +14,7 @@ INCLUDE FLOATC.F
 ALIGN
 \ ---- връзките с ядрото и грешките
 : `FERR ( продължава тук от машинния код ) H2 CTYPE $42 C@
-   DUP 1 = IF ."  : препълване" ELSE DUP 2 = IF ."  : деление на 0" ELSE ."  : не се побира" THEN THEN CR ABORT ;
+   DUP 1 = IF ."  : препълване" ELSE DUP 2 = IF ."  : деление на 0" ELSE DUP 3 = IF ."  : не се побира" ELSE ."  : грешен аргумент" THEN THEN THEN CR ABORT ;
 ' NOP 1- FBASE 3 + !
 ' `FERR DUP 255 AND FBASE 8 + C!  HW>B FBASE 12 + C!
 \ ---- останалото
