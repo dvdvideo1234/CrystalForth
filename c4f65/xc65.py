@@ -74,7 +74,7 @@ class XC:
         if len(n)>16: raise Exception('повече от 16 имена: '+name)
         s.saved=dict(s.words)
         for i,x in enumerate(n): s.words[x]=s.xt('LQ1')+8*i
-        if n: s.call('(PAR'); s.m[s.here]=-2*p&255; s.m[s.here+1]=-2*len(n)&255; s.here+=2
+        if n: s.call('(PAR'); s.m[s.here]=p; s.m[s.here+1]=len(n)-p; s.here+=2
     def textmacro(s,t):
         """M: ИМЕ текст ;   M?: | ИМЕ текст |  (разделителят е избран)  ->  [(MAC][брой][текст]
         ИМЕ` се разгръща и при кроскомпилиране; без ` (:IF ...) остава само дума в образа"""

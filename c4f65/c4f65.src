@@ -1299,13 +1299,15 @@ str_1:                ; ( -- len A:Y )
   align2
 p_rhook:            ; =: (#>R     RHOOK
   jsr   _lit
+  stx   ch
+  ldy   ch
   jsr   rpush
   jmp   next
 
   align2
 p_lit:              ; =: (#     литерал 
   jsr   _lit
-  jmp   wpush
+  jmp   wpushax
 
   align2
 p_var3:               ; =: (V3
@@ -1355,20 +1357,16 @@ p_setpnt:             ; =: (.!;   [IP+2] = снетия връх на R, излиза
   jsr   rpop
   pha
   tya
-  ldy   #2
-  sta   (t1),y
-  pla
-  iny
-  sta   (t1),y
-  jmp   pret
+  bcs   _setvar
 
   align2
 p_setvar:             ; =: (V!;   [IP+2] = TOP, DROP, излиза dropx
   sty   t1
   lda   ip+1
   sta   t1+1
-  ldy   #2
   pla
+_setvar:
+  ldy   #2
   sta   (t1),y
   iny
   pla
@@ -1435,47 +1433,49 @@ pa_end:
   pha
   jmp   pushlen        ; остатък'
 
-  align2
-p_tary:               ; =: (TARY   TOP = IP + 10*TOP, излиза
-  tsx
+_2MUL:
   inx
   asl   $100,x
   rol   $101,x
-
-  align2
-p_5ary:               ; =: (5ARY   TOP = IP + 5*TOP, излиза
-  tsx                 ; ip += връх, после + 4*връх
+  rts
+_ADDIP:
   inx
   clc
   lda   $100,x
   adc   ipy
+  inx
+  TAY
   sta   ipy
-  lda   $101,x
+  lda   $100,x
   adc   ip+1
   sta   ip+1
+  rts
+
+  align2
+p_tary:               ; =: (TARY   TOP = IP + 10*TOP, излиза
+  tsx
+  JSR   _2MUL
+
+  align2
+p_5ary:               ; =: (5ARY   TOP = IP + 5*TOP, излиза
+  tsx                 ; ip += връх, после + 4*връх
+  jsr   _ADDIP
 
   align2
 p_lary:               ; =: (LARY   TOP = IP + 4*TOP, излиза
   tsx
-  inx
-  asl   $100,x
-  rol   $101,x
+  JSR   _2MUL
 
   align2
 p_wary:               ; =: (WARY   TOP = IP + 2*TOP, излиза
   tsx
-  inx
-  asl   $100,x
-  rol   $101,x
+  JSR   _2MUL
 
   align2
 p_bary:               ; =: (BARY   TOP = IP + TOP, излиза
-  clc
-  pla
-  adc   ipy
-  tay
-  pla
-  adc   ip+1
+  tsx
+  jsr   _ADDIP
+  txs
   pha
   tya
   pha
@@ -1561,114 +1561,110 @@ p_unpar:              ; маха рамката: ip = ret_adr, ls = adr(ret_adr) + 2, lp = 
   stx   lp
   jmp   next
 
-lsmsg:
-  db    108,115,63,10,0    ; ls?
-lsful:                ; препълнен локален стек
-  ldx   #0
-lsf_1:
-  lda   lsmsg,x
-  beq   lsf_2
-  stx   t1
-  tay
-  lda   #0
-  jsr   $F000
-  ldx   t1
-  inx
-  bne   lsf_1
-lsf_2:
-  jmp   p_abort
-
-  align2
-p_par:                ; =: (PAR    клетка: 256-2p, 256-2(p+l)  ( p1..pn -- ) прави рамката
-  lda   (ip),y
-  sta   t1
-  iny
-  lda   (ip),y
-  sta   t2
-  iny
-  bne   pr_1
-  inc   ip+1
-pr_1:
-  sty   ipy
-  lda   ls            ; t3 = adr(old_lp) = ls - 4   (C = 1 при влизане)
-  sbc   #4
-  sta   t3
-  lda   ls+1
-  sbc   #0
-  sta   t3+1
-  clc                 ; ls = t3 - 2(p+l)
-  lda   t3
-  adc   t2
-  tax
-  lda   t3+1
-  adc   #255
-  cmp   #lsbot
-  bcc   lsful
-  stx   ls
-  sta   ls+1
-  ldy   #0
-  lda   lp
-  sta   (t3),y
-  iny
-  lda   lp+1
-  sta   (t3),y
-  iny
-  ldx   rsx           ; ret_adr от R в рамката, на мястото му unpar
-  lda   0,x
-  sta   (t3),y
-  iny
-  lda   1,x
-  sta   (t3),y
-  lda   #<unpar
-  sta   0,x
-  lda   #>unpar
-  sta   1,x
-  lda   t3
-  sta   lp
-  ldy   t3+1
-  dey
-  sty   lp+1
-  ldy   t2
-  lda   #0
-pr_2:                 ; локалните = 0
-  cpy   t1
-  beq   pr_3
-  sta   (lp),y
-  iny
-  bne   pr_2
-pr_3:
-  ldy   t1
-  beq   pr_5
-pr_4:                 ; параметрите от стека, последният е най-долу
-  pla
-  sta   (lp),y
-  iny
-  pla
-  sta   (lp),y
-  iny
-  bne   pr_4
-pr_5:
-  jmp   next
-
   align2
 p_lallot:             ; =: LALLOT  ( n -- адрес ) n байта в локалния стек, до края на функцията
   pla
   sta   len
   pla
   sta   len+1
+  jsr   _lallot
+  jmp   wpush
+
+_lallot:
   lda   ls            ; C = 1 при влизане
   sbc   len
   tay
   lda   ls+1
   sbc   len+1
-  bcc   lsful_
+  bcc   lsful
   cmp   #lsbot
-  bcc   lsful_
+  bcc   lsful
   sty   ls
   sta   ls+1
-  jmp   wpush
-lsful_:
-  jmp   lsful
+  rts
+
+lsful:                ; препълнен локален стек
+  jsr   showmsg
+  db    108,115,63,10,0    ; ls?  
+showmsg:
+  tsx
+  jsr   getmthd
+lsf_1:
+  ldx   #w
+  jsr   ldat
+  tay
+  beq   lsf_2
+  lda   #0
+  jsr   $F000
+  jmp   lsf_1
+lsf_2:
+  jmp   p_abort
+
+  align2
+p_par:                ; =: (PAR    клетка: 256-2p, 256-2(p+l)  ( p1..pn -- ) прави рамката 
+  jsr   _lit
+  stx   t1
+  sta   t2
+  ldy   #0
+  sty   len+1
+  adc   t1
+  adc   #1            ; c = 1
+  asl a
+  sta   len
+  sec   
+  jsr   _lallot       ; ls = ls - 2(p+l+3)
+  ldy   #0
+  tya
+  ldx   t2
+locloop:
+  dex
+  bmi   parlpz
+  sta   (ls),y
+  iny
+  sta   (ls),y
+  iny
+  jmp   locloop
+parlpz:
+  ldx   t1  
+parloop:
+  dex
+  bmi   parendz
+  pla
+  sta   (ls),y
+  iny
+  pla
+  sta   (ls),y
+  iny
+  jmp   parloop
+parendz:
+  sty   ch
+  lda   lp
+  sta   (ls),y
+  iny
+  lda   lp+1
+  sta   (ls),y
+  iny
+  ldx   rsx           ; ret_adr от R в рамката, на мястото му unpar
+  lda   0,x
+  sta   (ls),y
+  iny
+  lda   1,x
+  sta   (ls),y
+  lda   #<unpar
+  sta   0,x
+  lda   #>unpar
+  sta   1,x
+  clc
+  lda   ch
+  adc   ls
+  tay
+  lda   ls+1
+  adc   #0
+  tax
+  dex
+  sty   lp
+  stx   lp+1
+  jmp   next
 
 ; 16 LQUAN - имената на func:, по 8 байта: [bcs][bcs][jmp lqc][0]; като при QUAN: xt чете, TO = xt-2 записва, AT = xt-4 адрес
 ;   и трите входа отиват в lqc, а кое име и какво да се прави се вижда от w; k-тото (от 0) е xt на LQ1 + 8k
@@ -2086,18 +2082,14 @@ _incw:
 
 _lit:
   lda   (ip),y
-  pha
+  tax
   iny
   lda   (ip),y
-  tax
   iny
   bne   lit_1
   inc   ip+1
 lit_1:
   sty   ipy
-  pla
-  tay
-  txa
   rts
 
   align2

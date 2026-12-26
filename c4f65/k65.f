@@ -167,7 +167,7 @@ func: >NUM
 : (MAC POP
 : EVAL" CSTR ( ADR -- )
 : EVAL ( ADR LEN -- ) -1
-: EVALB ( ADR LEN BLK -- )  BLK LTIB ETIB (PAR ,< 250 C, 250 C, >,   \ 3 параметъра: пазят се в локалния стек
+: EVALB ( ADR LEN BLK -- )  BLK LTIB ETIB (PAR ,< 3 C, 0 C, >,   \ 3 параметъра: пазят се в локалния стек
   TO BLK DUP TO LTIB + TO ETIB 
   BEGIN TOKEN    WHILE FOUND OPER @EXEC
   REPEAT  DROP LQ1 TO BLK LQ2 TO LTIB LQ3 TO ETIB ;
@@ -305,7 +305,7 @@ CREATE `DUM 1 C, 1 C,
    POP TO BLK POP TO LTIB POP TO ETIB `PAD^ TO `PAD>
    `#P 0< IF `#N TO `#P THEN ;
 : func: =H T TO `OLDT T @ PUSH `PNAMES
-   `#N IF ['] (PAR , `#P 2* NEG C, `#N 2* NEG C, THEN POP `COVER >, ;
+   `#N IF ['] (PAR , `#P C, `#N `#P - C, THEN POP `COVER >, ;
 : return` :X `OLDT TO T ,<` ;
 \ ---- LOCALS/ ... /LOCALS : вложени думи и стойности, видими само до return
 : LOCALS/` :JUMP H 0 , `OLDT T @ ,<` ;
